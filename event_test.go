@@ -580,19 +580,7 @@ func TestBlazeWaveEmptyHandlers(t *testing.T) {
 		t.Errorf("handleClose with no handlers should return nil, got %v", err)
 	}
 
-	pingHandlers := e.pingHandlers
-
-	dynamicHandler := func(ctx context.Context, conn *Conn) error {
-		args := &EventArgs{Conn: conn, Payload: []byte("ping")}
-		for _, handler := range pingHandlers {
-			if err := handler(ctx, args); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-
-	err = dynamicHandler(ctx, mockConn)
+	err = e.handlePing(ctx, mockConn, []byte("ping"))
 	if err != nil {
 		t.Errorf("handlePing with no handlers should return nil, got %v", err)
 	}

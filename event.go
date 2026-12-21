@@ -1,10 +1,10 @@
-//go:build !js
-
 package blazewave
 
 import (
 	"context"
+	"slices"
 	"sync"
+	"sync/atomic"
 )
 
 // EventArgs struct for all event types (exported)
@@ -20,202 +20,248 @@ type HandlerFunc func(ctx context.Context, args *EventArgs) error
 
 type MiddlewareFunc func(next HandlerFunc) HandlerFunc
 
-// Event struct, handler slices for each event type, and middleware with mutex
-type Event struct {
-	textMessageHandlers   []HandlerFunc
-	binaryMessageHandlers []HandlerFunc
-	errorHandlers         []HandlerFunc
-	closeHandlers         []HandlerFunc
-	connectHandlers       []HandlerFunc
-	disconnectHandlers    []HandlerFunc
-	pingHandlers          []HandlerFunc
-	pongHandlers          []HandlerFunc
+type (
+	payloadHandler = func(ctx context.Context, conn *Conn, payload []byte) error
+	errorHandler   = func(ctx context.Context, conn *Conn, err error) error
+	closeHandler   = func(ctx context.Context, conn *Conn, code StatusCode, reason string) error
+	connHandler    = func(ctx context.Context, conn *Conn) error
+)
 
-	mws []MiddlewareFunc
-	mu  sync.RWMutex
+type eventKind int
+
+const (
+	kindText eventKind = iota
+	kindBinary
+	kindError
+	kindClose
+	kindConnect
+	kindDisconnect
+	kindPing
+	kindPong
+	kindCount
+)
+
+type handlerSet struct {
+	text, binary, ping, pong []payloadHandler
+	errs                     []errorHandler
+	closes                   []closeHandler
+	connect, disconnect      []connHandler
+}
+
+func (h handlerSet) clone() handlerSet {
+	return handlerSet{
+		text:       slices.Clone(h.text),
+		binary:     slices.Clone(h.binary),
+		ping:       slices.Clone(h.ping),
+		pong:       slices.Clone(h.pong),
+		errs:       slices.Clone(h.errs),
+		closes:     slices.Clone(h.closes),
+		connect:    slices.Clone(h.connect),
+		disconnect: slices.Clone(h.disconnect),
+	}
+}
+
+// eventSnapshot must not be mutated after it is published.
+type eventSnapshot struct {
+	handlerSet
+	// chained holds every handler already wrapped by the middleware stack.
+	// It is empty when no middleware is registered, so dispatch can call the
+	// typed handlers directly without building EventArgs.
+	chained [kindCount][]HandlerFunc
+}
+
+var emptySnapshot = &eventSnapshot{}
+
+// Event dispatches connection events. Registration is copy-on-write: dispatch
+// reads an immutable snapshot without locking, so handlers and middleware may
+// be added while connections are live.
+type Event struct {
+	mu   sync.Mutex
+	raw  handlerSet
+	mws  []MiddlewareFunc
+	snap atomic.Pointer[eventSnapshot]
 }
 
 func NewEvent() *Event {
-	return &Event{
-		textMessageHandlers:   make([]HandlerFunc, 0),
-		binaryMessageHandlers: make([]HandlerFunc, 0),
-		errorHandlers:         make([]HandlerFunc, 0),
-		closeHandlers:         make([]HandlerFunc, 0),
-		connectHandlers:       make([]HandlerFunc, 0),
-		disconnectHandlers:    make([]HandlerFunc, 0),
-		pingHandlers:          make([]HandlerFunc, 0),
-		pongHandlers:          make([]HandlerFunc, 0),
-		mws:                   make([]MiddlewareFunc, 0),
-	}
+	return &Event{}
 }
 
 // Middleware registration
 func (e *Event) Use(mw MiddlewareFunc) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.mws = append(e.mws, mw)
+	e.update(func() { e.mws = append(e.mws, mw) })
 }
 
 // Registration methods (type-safe user API)
 func (e *Event) OnTextMessage(h ...func(ctx context.Context, conn *Conn, payload []byte) error) {
-	for _, handler := range h {
-		e.textMessageHandlers = append(e.textMessageHandlers, func(ctx context.Context, args *EventArgs) error {
-			return handler(ctx, args.Conn, args.Payload)
-		})
-	}
+	e.update(func() { e.raw.text = append(e.raw.text, h...) })
 }
 func (e *Event) OnBinaryMessage(h ...func(ctx context.Context, conn *Conn, payload []byte) error) {
-	for _, handler := range h {
-		e.binaryMessageHandlers = append(e.binaryMessageHandlers, func(ctx context.Context, args *EventArgs) error {
-			return handler(ctx, args.Conn, args.Payload)
-		})
-	}
+	e.update(func() { e.raw.binary = append(e.raw.binary, h...) })
 }
 func (e *Event) OnError(h ...func(ctx context.Context, conn *Conn, err error) error) {
-	for _, handler := range h {
-		e.errorHandlers = append(e.errorHandlers, func(ctx context.Context, args *EventArgs) error {
-			return handler(ctx, args.Conn, args.Error)
-		})
-	}
+	e.update(func() { e.raw.errs = append(e.raw.errs, h...) })
 }
 func (e *Event) OnClose(h ...func(ctx context.Context, conn *Conn, code StatusCode, reason string) error) {
-	for _, handler := range h {
-		e.closeHandlers = append(e.closeHandlers, func(ctx context.Context, args *EventArgs) error {
-			return handler(ctx, args.Conn, args.Code, args.Reason)
-		})
-	}
+	e.update(func() { e.raw.closes = append(e.raw.closes, h...) })
 }
 func (e *Event) OnConnect(h ...func(ctx context.Context, conn *Conn) error) {
-	for _, handler := range h {
-		e.connectHandlers = append(e.connectHandlers, func(ctx context.Context, args *EventArgs) error {
-			return handler(ctx, args.Conn)
-		})
-	}
+	e.update(func() { e.raw.connect = append(e.raw.connect, h...) })
 }
 func (e *Event) OnDisconnect(h ...func(ctx context.Context, conn *Conn) error) {
-	for _, handler := range h {
-		e.disconnectHandlers = append(e.disconnectHandlers, func(ctx context.Context, args *EventArgs) error {
-			return handler(ctx, args.Conn)
-		})
-	}
+	e.update(func() { e.raw.disconnect = append(e.raw.disconnect, h...) })
 }
 func (e *Event) OnPing(h ...func(ctx context.Context, conn *Conn, payload []byte) error) {
-	for _, handler := range h {
-		e.pingHandlers = append(e.pingHandlers, func(ctx context.Context, args *EventArgs) error {
-			return handler(ctx, args.Conn, args.Payload)
-		})
-	}
+	e.update(func() { e.raw.ping = append(e.raw.ping, h...) })
 }
 func (e *Event) OnPong(h ...func(ctx context.Context, conn *Conn, payload []byte) error) {
-	for _, handler := range h {
-		e.pongHandlers = append(e.pongHandlers, func(ctx context.Context, args *EventArgs) error {
-			return handler(ctx, args.Conn, args.Payload)
-		})
-	}
+	e.update(func() { e.raw.pong = append(e.raw.pong, h...) })
 }
 
-// Helper to wrap a handler with all middleware (read lock held by caller)
-func (e *Event) wrapWithMiddleware(h HandlerFunc) HandlerFunc {
-	wrapped := h
-	for i := len(e.mws) - 1; i >= 0; i-- {
-		wrapped = e.mws[i](wrapped)
+func (e *Event) update(mutate func()) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	mutate()
+
+	s := &eventSnapshot{handlerSet: e.raw.clone()}
+	if len(e.mws) > 0 {
+		s.chained[kindText] = e.chain(adapt(s.text, payloadArgs))
+		s.chained[kindBinary] = e.chain(adapt(s.binary, payloadArgs))
+		s.chained[kindPing] = e.chain(adapt(s.ping, payloadArgs))
+		s.chained[kindPong] = e.chain(adapt(s.pong, payloadArgs))
+		s.chained[kindError] = e.chain(adapt(s.errs, errorArgs))
+		s.chained[kindClose] = e.chain(adapt(s.closes, closeArgs))
+		s.chained[kindConnect] = e.chain(adapt(s.connect, connArgs))
+		s.chained[kindDisconnect] = e.chain(adapt(s.disconnect, connArgs))
 	}
-	return wrapped
+	e.snap.Store(s)
 }
 
-// Event dispatchers: wrap each handler with middleware under read lock
-func (e *Event) handleMessage(ctx context.Context, conn *Conn, messageType MessageType, payload []byte) error {
-	e.mu.RLock()
-	defer e.mu.RUnlock()
-	args := &EventArgs{Conn: conn, Payload: payload}
-	switch messageType {
-	case MessageText:
-		for _, h := range e.textMessageHandlers {
-			wrapped := e.wrapWithMiddleware(h)
-			if err := wrapped(ctx, args); err != nil {
-				return err
-			}
+func (e *Event) chain(hs []HandlerFunc) []HandlerFunc {
+	for i, h := range hs {
+		for j := len(e.mws) - 1; j >= 0; j-- {
+			h = e.mws[j](h)
 		}
-	case MessageBinary:
-		for _, h := range e.binaryMessageHandlers {
-			wrapped := e.wrapWithMiddleware(h)
-			if err := wrapped(ctx, args); err != nil {
-				return err
-			}
+		hs[i] = h
+	}
+	return hs
+}
+
+func (e *Event) load() *eventSnapshot {
+	if s := e.snap.Load(); s != nil {
+		return s
+	}
+	return emptySnapshot
+}
+
+func adapt[H any](hs []H, call func(H) HandlerFunc) []HandlerFunc {
+	out := make([]HandlerFunc, len(hs))
+	for i, h := range hs {
+		out[i] = call(h)
+	}
+	return out
+}
+
+func payloadArgs(h payloadHandler) HandlerFunc {
+	return func(ctx context.Context, args *EventArgs) error { return h(ctx, args.Conn, args.Payload) }
+}
+func errorArgs(h errorHandler) HandlerFunc {
+	return func(ctx context.Context, args *EventArgs) error { return h(ctx, args.Conn, args.Error) }
+}
+func closeArgs(h closeHandler) HandlerFunc {
+	return func(ctx context.Context, args *EventArgs) error {
+		return h(ctx, args.Conn, args.Code, args.Reason)
+	}
+}
+func connArgs(h connHandler) HandlerFunc {
+	return func(ctx context.Context, args *EventArgs) error { return h(ctx, args.Conn) }
+}
+
+func runChained(ctx context.Context, hs []HandlerFunc, args *EventArgs) error {
+	for _, h := range hs {
+		if err := h(ctx, args); err != nil {
+			return err
 		}
 	}
 	return nil
 }
+
+// Event dispatchers. Without middleware they call typed handlers directly and
+// allocate nothing; with middleware they build one EventArgs per dispatch.
+func (e *Event) handleMessage(ctx context.Context, conn *Conn, messageType MessageType, payload []byte) error {
+	s := e.load()
+	switch messageType {
+	case MessageText:
+		return dispatchPayload(ctx, s.text, s.chained[kindText], conn, payload)
+	case MessageBinary:
+		return dispatchPayload(ctx, s.binary, s.chained[kindBinary], conn, payload)
+	}
+	return nil
+}
+
+func (e *Event) handlePing(ctx context.Context, conn *Conn, payload []byte) error {
+	s := e.load()
+	return dispatchPayload(ctx, s.ping, s.chained[kindPing], conn, payload)
+}
+
+func (e *Event) handlePong(ctx context.Context, conn *Conn, payload []byte) error {
+	s := e.load()
+	return dispatchPayload(ctx, s.pong, s.chained[kindPong], conn, payload)
+}
+
+func dispatchPayload(ctx context.Context, hs []payloadHandler, chained []HandlerFunc, conn *Conn, payload []byte) error {
+	if len(chained) > 0 {
+		return runChained(ctx, chained, &EventArgs{Conn: conn, Payload: payload})
+	}
+	for _, h := range hs {
+		if err := h(ctx, conn, payload); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (e *Event) handleError(ctx context.Context, conn *Conn, err error) error {
-	e.mu.RLock()
-	defer e.mu.RUnlock()
-	args := &EventArgs{Conn: conn, Error: err}
-	for _, h := range e.errorHandlers {
-		wrapped := e.wrapWithMiddleware(h)
-		if err2 := wrapped(ctx, args); err2 != nil {
+	s := e.load()
+	if chained := s.chained[kindError]; len(chained) > 0 {
+		return runChained(ctx, chained, &EventArgs{Conn: conn, Error: err})
+	}
+	for _, h := range s.errs {
+		if err2 := h(ctx, conn, err); err2 != nil {
 			return err2
 		}
 	}
 	return nil
 }
+
 func (e *Event) handleClose(ctx context.Context, conn *Conn, code StatusCode, reason string) error {
-	e.mu.RLock()
-	defer e.mu.RUnlock()
-	args := &EventArgs{Conn: conn, Code: code, Reason: reason}
-	for _, h := range e.closeHandlers {
-		wrapped := e.wrapWithMiddleware(h)
-		if err := wrapped(ctx, args); err != nil {
-			return err
-		}
+	s := e.load()
+	if chained := s.chained[kindClose]; len(chained) > 0 {
+		return runChained(ctx, chained, &EventArgs{Conn: conn, Code: code, Reason: reason})
 	}
-	return nil
-}
-func (e *Event) handleConnect(ctx context.Context, conn *Conn) error {
-	e.mu.RLock()
-	defer e.mu.RUnlock()
-	args := &EventArgs{Conn: conn}
-	for _, h := range e.connectHandlers {
-		wrapped := e.wrapWithMiddleware(h)
-		if err := wrapped(ctx, args); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-func (e *Event) handleDisconnect(ctx context.Context, conn *Conn) error {
-	e.mu.RLock()
-	defer e.mu.RUnlock()
-	args := &EventArgs{Conn: conn}
-	for _, h := range e.disconnectHandlers {
-		wrapped := e.wrapWithMiddleware(h)
-		if err := wrapped(ctx, args); err != nil {
+	for _, h := range s.closes {
+		if err := h(ctx, conn, code, reason); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// handlePing is a helper function to handle ping events
-// handlePing is unused (U1000)
-func (e *Event) handlePing(ctx context.Context, conn *Conn, payload []byte) error {
-	e.mu.RLock()
-	defer e.mu.RUnlock()
-	args := &EventArgs{Conn: conn, Payload: payload}
-	for _, h := range e.pingHandlers {
-		wrapped := e.wrapWithMiddleware(h)
-		if err := wrapped(ctx, args); err != nil {
-			return err
-		}
-	}
-	return nil
+func (e *Event) handleConnect(ctx context.Context, conn *Conn) error {
+	s := e.load()
+	return dispatchConn(ctx, s.connect, s.chained[kindConnect], conn)
 }
-func (e *Event) handlePong(ctx context.Context, conn *Conn, payload []byte) error {
-	e.mu.RLock()
-	defer e.mu.RUnlock()
-	args := &EventArgs{Conn: conn, Payload: payload}
-	for _, h := range e.pongHandlers {
-		wrapped := e.wrapWithMiddleware(h)
-		if err := wrapped(ctx, args); err != nil {
+
+func (e *Event) handleDisconnect(ctx context.Context, conn *Conn) error {
+	s := e.load()
+	return dispatchConn(ctx, s.disconnect, s.chained[kindDisconnect], conn)
+}
+
+func dispatchConn(ctx context.Context, hs []connHandler, chained []HandlerFunc, conn *Conn) error {
+	if len(chained) > 0 {
+		return runChained(ctx, chained, &EventArgs{Conn: conn})
+	}
+	for _, h := range hs {
+		if err := h(ctx, conn); err != nil {
 			return err
 		}
 	}

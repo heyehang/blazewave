@@ -18,7 +18,14 @@ func goroutineStacks() []byte {
 	}
 }
 
+// runLoadClient is set by the load-tagged client entry. It returns true when
+// this process was started as the out-of-process load client.
+var runLoadClient func() bool
+
 func TestMain(m *testing.M) {
+	if runLoadClient != nil && runLoadClient() {
+		return
+	}
 	code := m.Run()
 
 	// Get current goroutine count

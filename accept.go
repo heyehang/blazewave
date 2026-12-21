@@ -53,6 +53,11 @@ type AcceptOptions struct {
 	// When set, it will handle all events (connect, message, ping, pong, close, error) automatically.
 	// This takes precedence over individual callback functions like OnPingReceived, OnPongReceived, etc.
 	Event *Event
+
+	// Init, if set, runs on each accepted connection before its event read
+	// loop starts and before Event's connect handlers, so state it sets
+	// (such as Metadata) is visible to every message and disconnect handler.
+	Init func(*Conn)
 }
 
 func (opts *AcceptOptions) cloneWithDefaults() *AcceptOptions {
@@ -137,11 +142,15 @@ func accept(w http.ResponseWriter, r *http.Request, opts *AcceptOptions) (_ *Con
 	}
 
 	// https://github.com/golang/go/issues/32314
-	b, _ := brw.Reader.Peek(brw.Reader.Buffered())
-	brw.Reader.Reset(io.MultiReader(bytes.NewReader(b), netConn))
+	// Bytes the HTTP server already buffered past the upgrade request belong
+	// to the first WebSocket frames.
+	var src io.Reader = netConn
+	if b, _ := brw.Reader.Peek(brw.Reader.Buffered()); len(b) > 0 {
+		src = io.MultiReader(bytes.NewReader(append([]byte(nil), b...)), netConn)
+	}
 
 	var (
-		br, bw, brBuf, bwBuf = initAcceptReaderWriter(netConn, opts)
+		br, bw, brBuf, bwBuf = initAcceptReaderWriter(src, netConn, opts)
 	)
 
 	c := newConn(connConfig{
@@ -162,6 +171,7 @@ func accept(w http.ResponseWriter, r *http.Request, opts *AcceptOptions) (_ *Con
 		heartbeatInterval: opts.HeartbeatInterval,
 		heartbeatTimeout:  opts.HeartbeatTimeout,
 		heartbeatTimer:    opts.HeartbeatTimer,
+		init:              opts.Init,
 	})
 
 	return c, nil
@@ -359,28 +369,30 @@ func secWebSocketAccept(secWebSocketKey string) string {
 	return base64.StdEncoding.EncodeToString(h.Sum(nil))
 }
 
-func initAcceptReaderWriter(netConn io.ReadWriter, opts *AcceptOptions) (*bufio.Reader, *bufio.Writer, *pool.Buffer, *pool.Buffer) {
+// initAcceptReaderWriter builds the server buffers. With a WriterPool the
+// write buffer is borrowed per control or buffered write (see writeFrame), so
+// it starts empty; plain data frames never touch it.
+func initAcceptReaderWriter(r io.Reader, w io.Writer, opts *AcceptOptions) (*bufio.Reader, *bufio.Writer, *pool.Buffer, *pool.Buffer) {
 	var (
-		br           *bufio.Reader
-		bw           *bufio.Writer
-		brBuf, bwBuf *pool.Buffer
+		br    *bufio.Reader
+		bw    *bufio.Writer
+		brBuf *pool.Buffer
 	)
 
 	if opts.ReaderPool != nil {
 		brBuf = opts.ReaderPool.Get()
-		br = bufio.NewReaderSize(netConn, len(brBuf.Bytes()))
-		br.ResetBuffer(netConn, brBuf.Bytes())
+		br = new(bufio.Reader)
+		br.ResetBuffer(r, brBuf.Bytes())
 	} else {
-		br = bufio.NewReader(netConn)
+		br = bufio.NewReader(r)
 	}
 
 	if opts.WriterPool != nil {
-		bwBuf = opts.WriterPool.Get()
-		bw = bufio.NewWriterSize(netConn, len(bwBuf.Bytes()))
-		bw.ResetBuffer(netConn, bwBuf.Bytes())
+		bw = new(bufio.Writer)
+		bw.ResetBuffer(w, nil)
 	} else {
-		bw = bufio.NewWriter(netConn)
+		bw = bufio.NewWriter(w)
 	}
 
-	return br, bw, brBuf, bwBuf
+	return br, bw, brBuf, nil
 }

@@ -1,6 +1,6 @@
 module github.com/heyehang/blazewave
 
-go 1.24.5
+go 1.27.4
 
 require github.com/stretchr/testify v1.10.0
 

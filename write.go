@@ -53,6 +53,194 @@ func (c *Conn) Write(ctx context.Context, typ MessageType, p []byte) error {
 	return nil
 }
 
+// WriteParts writes one message whose payload is the concatenation of parts.
+// The parts are copied once into the frame buffer.
+func (c *Conn) WriteParts(ctx context.Context, typ MessageType, parts ...[]byte) error {
+	closed := c.closedFlag.Load()
+	if closed {
+		return ErrNetworkClosed
+	}
+	payloadLen := 0
+	for _, part := range parts {
+		payloadLen += len(part)
+	}
+	if !c.flate() && !c.client && ctx.Done() == nil {
+		_, err := c.writePlainParts(opcode(typ), parts, payloadLen)
+		if err != nil && IsNetworkClosed(err) {
+			return ErrNetworkClosed
+		}
+		if err != nil {
+			return WrapConnectionError(err, "write message")
+		}
+		return nil
+	}
+	buf, pooled := joinParts(parts, payloadLen)
+	err := c.Write(ctx, typ, buf)
+	if pooled != nil {
+		defaultFrameBufs.release(pooled)
+	}
+	return err
+}
+
+// WriteFrame writes one already encoded server frame. The caller keeps frame
+// alive until WriteFrame returns. On the plain server path this is one syscall.
+func (c *Conn) WriteFrame(ctx context.Context, frame []byte) error {
+	closed := c.closedFlag.Load()
+	if closed {
+		return ErrNetworkClosed
+	}
+	if c.client {
+		return errors.New("blazewave: WriteFrame requires a server connection")
+	}
+	if !c.flate() && ctx.Done() == nil {
+		if err := c.plainMu.lock(ctx); err != nil {
+			return err
+		}
+		defer c.plainMu.unlock()
+		if err := c.preparePlainWrite(); err != nil {
+			return err
+		}
+		_, err := c.rwc.Write(frame)
+		if err != nil {
+			return WrapConnectionError(err, "write frame")
+		}
+		return nil
+	}
+	if len(frame) < 2 {
+		return errors.New("blazewave: short frame")
+	}
+	hdrLen := 2
+	switch frame[1] & 0x7F {
+	case 126:
+		hdrLen = 4
+	case 127:
+		hdrLen = 10
+	}
+	if len(frame) < hdrLen {
+		return errors.New("blazewave: short frame")
+	}
+	return c.Write(ctx, MessageType(frame[0]&0x0F), frame[hdrLen:])
+}
+
+// WriteFrames writes already encoded server frames. On the plain server path
+// the frames share one syscall.
+func (c *Conn) WriteFrames(ctx context.Context, frames [][]byte) error {
+	if len(frames) == 0 {
+		return nil
+	}
+	if len(frames) == 1 {
+		return c.WriteFrame(ctx, frames[0])
+	}
+	closed := c.closedFlag.Load()
+	if closed {
+		return ErrNetworkClosed
+	}
+	if !c.client && !c.flate() && ctx.Done() == nil {
+		if err := c.plainMu.lock(ctx); err != nil {
+			return err
+		}
+		defer c.plainMu.unlock()
+		if err := c.preparePlainWrite(); err != nil {
+			return err
+		}
+		total := 0
+		for _, frame := range frames {
+			total += len(frame)
+		}
+		var stack [2 + 512]byte
+		var buf, pooled []byte
+		if total <= len(stack) {
+			buf = stack[:total]
+		} else {
+			pooled = defaultFrameBufs.acquire(total)
+			buf = pooled[:total]
+		}
+		off := 0
+		for _, frame := range frames {
+			off += copy(buf[off:], frame)
+		}
+		_, err := c.rwc.Write(buf)
+		if pooled != nil {
+			defaultFrameBufs.release(pooled)
+		}
+		if err != nil {
+			return WrapConnectionError(err, "write frame")
+		}
+		return nil
+	}
+	for _, frame := range frames {
+		if err := c.WriteFrame(ctx, frame); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// AppendServerFrame appends one unmasked server frame for payload to dst.
+func AppendServerFrame(dst []byte, typ MessageType, payload []byte) []byte {
+	hdrLen := frameHeaderLen(len(payload))
+	start := len(dst)
+	dst = append(dst, make([]byte, hdrLen+len(payload))...)
+	encodePlainFrame(dst[start:], opcode(typ), [][]byte{payload}, len(payload))
+	return dst
+}
+
+// WriteFrameBatch writes several messages. On the plain server path the frames
+// share one syscall. Other paths write each message in turn.
+func (c *Conn) WriteFrameBatch(ctx context.Context, typ MessageType, frames [][][]byte) error {
+	if len(frames) == 0 {
+		return nil
+	}
+	if len(frames) == 1 {
+		return c.WriteParts(ctx, typ, frames[0]...)
+	}
+	closed := c.closedFlag.Load()
+	if closed {
+		return ErrNetworkClosed
+	}
+	if !c.flate() && !c.client && ctx.Done() == nil {
+		err := c.writePlainBatch(opcode(typ), frames)
+		if err != nil && IsNetworkClosed(err) {
+			return ErrNetworkClosed
+		}
+		if err != nil {
+			return WrapConnectionError(err, "write message")
+		}
+		return nil
+	}
+	for _, parts := range frames {
+		if err := c.WriteParts(ctx, typ, parts...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func joinParts(parts [][]byte, payloadLen int) ([]byte, []byte) {
+	if payloadLen == 0 {
+		return nil, nil
+	}
+	var buf []byte
+	var pooled []byte
+	if payloadLen <= 512 {
+		var stack [512]byte
+		buf = stack[:payloadLen]
+	} else {
+		pooled = defaultFrameBufs.acquire(payloadLen)
+		buf = pooled
+	}
+	off := 0
+	for _, part := range parts {
+		off += copy(buf[off:], part)
+	}
+	if pooled == nil {
+		out := make([]byte, payloadLen)
+		copy(out, buf)
+		return out, nil
+	}
+	return buf, pooled
+}
+
 type msgWriter struct {
 	c *Conn
 
@@ -114,6 +302,13 @@ func (c *Conn) writer(ctx context.Context, typ MessageType) (io.WriteCloser, err
 func (c *Conn) write(ctx context.Context, typ MessageType, p []byte) (int, error) {
 	if c.closedFlag.Load() {
 		return 0, ErrNetworkClosed
+	}
+	if !c.flate() && !c.client && ctx.Done() == nil {
+		n, err := c.writePlain(opcode(typ), p)
+		if err != nil && IsNetworkClosed(err) {
+			return n, ErrNetworkClosed
+		}
+		return n, err
 	}
 	mw, err := c.writer(ctx, typ)
 	if err != nil {
@@ -257,6 +452,12 @@ func (c *Conn) WriteControl(ctx context.Context, opcode opcode, p []byte) error 
 
 // writeFrame handles all writes to the connection.
 func (c *Conn) writeFrame(ctx context.Context, fin bool, flate bool, opcode opcode, p []byte) (_ int, err error) {
+	err = c.plainMu.lock(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer c.plainMu.unlock()
+
 	err = c.writeFrameMu.lock(ctx)
 	if err != nil {
 		return 0, err
@@ -281,17 +482,16 @@ func (c *Conn) writeFrame(ctx context.Context, fin bool, flate bool, opcode opco
 		return 0, ErrNetworkClosed
 	}
 
-	select {
-	case <-c.closed:
-		return 0, ErrNetworkClosed
-	case c.writeTimeout <- ctx:
+	disarm, err := c.armTimeout(ctx)
+	if err != nil {
+		return 0, err
 	}
-	defer func() {
-		select {
-		case <-c.closed:
-		case c.writeTimeout <- context.Background():
-		}
-	}()
+	defer disarm()
+
+	if err = c.beginWriteBuf(); err != nil {
+		return 0, err
+	}
+	defer c.endWriteBuf()
 
 	c.writeHeader.fin = fin
 	c.writeHeader.opcode = opcode
@@ -341,6 +541,129 @@ func (c *Conn) writeFrame(ctx context.Context, fin bool, flate bool, opcode opco
 	}
 
 	return n, nil
+}
+
+// writePlain writes one unmasked server frame with a single syscall.
+// It is used when the caller has no deadline and compression is off.
+func (c *Conn) writePlain(op opcode, p []byte) (int, error) {
+	return c.writePlainParts(op, [][]byte{p}, len(p))
+}
+
+func (c *Conn) writePlainParts(op opcode, parts [][]byte, payloadLen int) (int, error) {
+	if err := c.plainMu.lock(context.Background()); err != nil {
+		return 0, err
+	}
+	defer c.plainMu.unlock()
+	if err := c.preparePlainWrite(); err != nil {
+		return 0, err
+	}
+	total := frameHeaderLen(payloadLen) + payloadLen
+	var stack [2 + 512]byte
+	var buf, pooled []byte
+	if total <= len(stack) {
+		buf = stack[:total]
+	} else {
+		pooled = defaultFrameBufs.acquire(total)
+		buf = pooled[:total]
+	}
+	encodePlainFrame(buf, op, parts, payloadLen)
+	_, err := c.rwc.Write(buf)
+	if pooled != nil {
+		defaultFrameBufs.release(pooled)
+	}
+	if err != nil {
+		return 0, WrapConnectionError(err, "write frame")
+	}
+	return payloadLen, nil
+}
+
+func (c *Conn) writePlainBatch(op opcode, frames [][][]byte) error {
+	if err := c.plainMu.lock(context.Background()); err != nil {
+		return err
+	}
+	defer c.plainMu.unlock()
+	if err := c.preparePlainWrite(); err != nil {
+		return err
+	}
+	total := 0
+	var lensStack [32]int
+	var payloadLens []int
+	if len(frames) <= len(lensStack) {
+		payloadLens = lensStack[:len(frames)]
+	} else {
+		payloadLens = make([]int, len(frames))
+	}
+	for i, parts := range frames {
+		n := 0
+		for _, part := range parts {
+			n += len(part)
+		}
+		payloadLens[i] = n
+		total += frameHeaderLen(n) + n
+	}
+	var stack [2 + 512]byte
+	var buf, pooled []byte
+	if total <= len(stack) {
+		buf = stack[:total]
+	} else {
+		pooled = defaultFrameBufs.acquire(total)
+		buf = pooled[:total]
+	}
+	off := 0
+	for i, parts := range frames {
+		n := frameHeaderLen(payloadLens[i]) + payloadLens[i]
+		encodePlainFrame(buf[off:off+n], op, parts, payloadLens[i])
+		off += n
+	}
+	_, err := c.rwc.Write(buf)
+	if pooled != nil {
+		defaultFrameBufs.release(pooled)
+	}
+	if err != nil {
+		return WrapConnectionError(err, "write frame")
+	}
+	return nil
+}
+
+func (c *Conn) preparePlainWrite() error {
+	if c.closedFlag.Load() {
+		return ErrNetworkClosed
+	}
+	if c.bw != nil && c.bw.Buffered() > 0 {
+		if err := c.bw.Flush(); err != nil {
+			return WrapConnectionError(err, "flush buffer")
+		}
+	}
+	return nil
+}
+
+func frameHeaderLen(payloadLen int) int {
+	if payloadLen >= 126 && payloadLen <= 0xFFFF {
+		return 4
+	}
+	if payloadLen > 0xFFFF {
+		return 10
+	}
+	return 2
+}
+
+func encodePlainFrame(buf []byte, op opcode, parts [][]byte, payloadLen int) {
+	hdrLen := frameHeaderLen(payloadLen)
+	buf[0] = 0x80 | byte(op)
+	switch hdrLen {
+	case 2:
+		buf[1] = byte(payloadLen)
+	case 4:
+		buf[1] = 126
+		binary.BigEndian.PutUint16(buf[2:], uint16(payloadLen))
+	default:
+		buf[1] = 127
+		binary.BigEndian.PutUint64(buf[2:], uint64(payloadLen))
+	}
+	off := hdrLen
+	for _, part := range parts {
+		off += copy(buf[off:], part)
+	}
 }
 
 func (c *Conn) writeFramePayload(p []byte) (n int, err error) {
