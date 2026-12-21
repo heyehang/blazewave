@@ -1,295 +1,145 @@
-# 🔥 BlazeWave
+# BlazeWave
 
-[![Go Version](https://img.shields.io/badge/Go-1.21+-00ADD8?style=flat&logo=go&logoColor=white)](https://golang.org)
+[![Go Reference](https://pkg.go.dev/badge/github.com/heyehang/blazewave.svg)](https://pkg.go.dev/github.com/heyehang/blazewave)
+[![Go Version](https://img.shields.io/badge/Go-1.27+-00ADD8?style=flat&logo=go&logoColor=white)](https://golang.org)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE.txt)
-[![Test Coverage](https://img.shields.io/badge/Coverage-65.3%25-brightgreen.svg)](https://github.com/heyehang/blazewave)
 
-> **High-performance, event-driven WebSocket library for Go** ⚡
+English | [中文](README_zh.md)
 
-[English](README.md) | [中文](README_zh.md)
+BlazeWave is an event-driven WebSocket library for Go, built for servers that hold many connections.
 
-BlazeWave is a modern, production-ready WebSocket library inspired by and improved from [nhooyr/websocket](https://github.com/nhooyr/websocket). It provides blazing-fast performance with high-performance operations, smart buffer pooling, and comprehensive event handling.
+## Install
 
-## ✨ Features
-
-- **🚀 Industry-Leading Performance**: 3.8× throughput increase, 2.7× latency optimization
-- **⚡ High-Performance Architecture**: Industry-leading high-performance WebSocket library
-- **🎯 Event-Driven**: Comprehensive event system with middleware support
-- **🛡️ Production Ready**: RFC 6455 compliant, compression support, robust error handling
-- **🔧 Developer Friendly**: Simple API, type safety, extensive testing (65.3% coverage)
-- **🌐 Cross Platform**: Support for Go 1.21+ on all major platforms including WASM
-
-## 📊 Performance Benchmarks
-
-> **Test Environment**: Apple M1 Max (10-core), 32GB RAM, Go 1.24.5 darwin/arm64
-
-### ⚡ Zero-Copy Read/Write & Zero-GC Metrics
-
-**📊 Performance Metrics**
-
-| Metric | Value | Unit |
-|--------|-------|------|
-| **Throughput** | 82,650 | ops/sec (35.23 MB/s) |
-| **Latency** | 13,887 | ns/op (13.9 μs) |
-| **Memory** | 327 | B/op (16 allocs/op) |
-| **Efficiency** | 99.2% | (vs baseline) |
-
-### 🚀 Performance Comparison Matrix
-
-| Metric | Standard | Zero-Copy Read/Write & Zero-GC | Improvement | Multiplier |
-|--------|----------|-----------|-------------|------------|
-| **Throughput** | 37,077 ops/sec | 82,650 ops/sec | **+123%** ⚡ | **2.23×** |
-| **Latency** | 32,381 ns | 13,887 ns | **-57%** ⚡ | **2.33×** |
-| **Memory** | 742 B/op | 327 B/op | **-56%** ⚡ | **2.27×** |
-| **Allocations** | 32 allocs/op | 16 allocs/op | **-50%** ⚡ | **2.00×** |
-
-### 🏆 High-Performance Mode vs Other WebSocket Libraries
-
-#### 📊 Technical Features Comparison
-
-| Library | Zero-Copy Read/Write & Zero-GC | Buffer Pooling | Event-Driven |
-|---------|-------------------------------|----------------|--------------|
-| **BlazeWave** | ✅ Native Support | ✅ Smart Pooling | ✅ Comprehensive Events |
-| nhooyr/websocket | ❌ None | ❌ None | ❌ None |
-| gorilla/websocket | ❌ None | ❌ None | ✅ Basic Events |
-| fasthttp/websocket | ❌ None | ❌ None | ✅ Basic Events |
-
-#### 🎯 Core Advantages
-
-**🚀 BlazeWave Core Advantages**
-
-| Feature | Description | Advantage |
-|---------|-------------|-----------|
-| ⚡ **Zero-Copy Read/Write & Zero-GC** | Zero Memory Copy, Zero GC Pressure | Ultimate Performance |
-| 🚀 **Smart Buffer Pooling** | Cross-connection Memory Reuse, Reduced GC | Memory Efficiency |
-| 🎯 **Comprehensive Event System** | Middleware & Custom Events, Beyond Basic | Developer Experience |
-| 🛡️ **Production Ready** | RFC 6455 Compliant, Robust Error Handling | Enterprise Stability |
-| 🔧 **Developer Friendly** | Simple API, Type Safety, Extensive Testing | Quick Start |
-
-
-## 📦 Installation
-
-```bash
+```sh
 go get github.com/heyehang/blazewave
 ```
 
-## ⚡ Performance Advantages
+> [!NOTE]
+> BlazeWave is derived from [nhooyr/websocket](https://github.com/nhooyr/websocket) (now [coder/websocket](https://github.com/coder/websocket)) under the ISC license; see [NOTICE](NOTICE).
+> For sessions, a binary protocol and broadcast, use [BlazeWave Pulse](https://github.com/heyehang/blazewave-pulse), which is built on it.
 
-### High-Performance Architecture
-BlazeWave's high-performance design eliminates unnecessary memory allocations:
-- **Direct Buffer Access**: High-frequency read/write operations bypass intermediate buffers
-- **Memory Pool Reuse**: Smart buffer pooling reduces GC pressure
+## Highlights
 
-### Memory Efficiency
-- **Buffer Pooling**: Reusable buffers across connections
-- **Timer Pooling**: Reusable timers across connections
-- **GC-Friendly**: Reduced garbage collection overhead
+- Event-driven server: `Accept` returns immediately and a read goroutine delivers whole messages to your [handlers](docs/reference/conn-and-events.md)
+- Copy-on-write handler registration with middleware; dispatch without middleware does not allocate (about 4.4 ns)
+- `Init` hook that runs before the read loop starts, so per-connection state is ready for the first message
+- Server write fast path: an uncompressed message is one `write` system call
+- [Pre-encoded frames](docs/how-to/write-prebuilt-frames.md): encode once with `AppendServerFrame`, send with `WriteFrame`, `WriteFrames` or `WriteFrameBatch`
+- [Buffer pools](docs/how-to/buffer-pools.md): sharded read and write pools, with write buffers borrowed only when needed
+- [Heartbeat](docs/how-to/heartbeat.md) on a shared timer, with no goroutine per connection
+- First class [context.Context](https://blog.golang.org/context) support for reads and writes
+- Close handshake, `CloseNow` and a `CloseRead` helper for write-only connections
+- [net.Conn](https://pkg.go.dev/github.com/heyehang/blazewave#NetConn) wrapper and per-connection `Metadata`
+- [RFC 7692](https://tools.ietf.org/html/rfc7692) permessage-deflate compression
+- WebSocket masking in amd64 and arm64 assembly
+- No third-party runtime dependencies
+- Client compiles to Wasm
 
-### High Throughput
-- **High Performance Processing**: Optimized message handling pipeline
-- **Sustained I/O**: Efficient network I/O processing
-- **Concurrency Optimization**: Buffer pool and timer optimization
+## Roadmap
 
+- [ ] Call client message handlers on native platforms (clients use `Read` for now)
+- [ ] Clean up the error values in `errors.go` that are never returned
+- [ ] Make `Conn.WriteControl` callable outside the package (its `opcode` parameter type is unexported)
+- [ ] Capacity benchmarks over TCP on Linux hardware, and side-by-side comparisons with other libraries
+- [ ] Tagged release
 
+## Examples
 
-## 🚀 Quick Start
+For a full stack example, see the [chat example](examples/chat/). Run the examples from the `examples` directory and open <http://localhost:8888>; both listen on 8888, so run one at a time.
 
-> **Note**: The following examples demonstrate standard mode usage. For zero-copy read/write & zero-GC mode advanced usage, please refer to [BlazeWave Pulse](https://github.com/heyehang/blazewave-pulse) or check local examples or unit tests.
+| [Chat](examples/chat/) | [Shared mascot](examples/shared-mascot/) |
+| --- | --- |
+| ![Chat demo](examples/chat/static/chat_example.gif) | ![Shared mascot demo](examples/shared-mascot/static/mascot.gif) |
+| `cd examples && go run ./chat` | `cd examples && go run ./shared-mascot` |
+| Group chat with an online user list and join and leave notices | Many users drag one Go mascot and see the same position live |
 
-> **💡 Tip**: Zero-copy read/write & zero-GC mode is achieved by using optimized buffer pools and shared timer pools, suitable for production environments.
-
-### Standard Mode
-
-#### Server
-
-```go
-package main
-
-import (
-    "context"
-    "log"
-    "net/http"
-    "github.com/heyehang/blazewave"
-    // "github.com/heyehang/blazewave/core/pool"  // Required for zero-copy read/write & zero-GC mode
-    // "github.com/heyehang/blazewave/core/timer"  // Required for shared timer pool
-)
-
-func main() {
-    // Standard mode: use default configuration
-    server := blazewave.NewServer()
-    
-    // Zero-copy read/write & zero-GC mode: use custom buffer pools and shared timer pool
-    // rPool := pool.NewPool(64, 4*1024)
-    // wPool := pool.NewPool(64, 4*1024)
-    // sharedTimer := timer.NewTimer(100)  // Shared timer pool with capacity 100
-    // server := blazewave.NewServer(
-    //     blazewave.WithServerReaderPool(rPool),
-    //     blazewave.WithServerWriterPool(wPool),
-    //     blazewave.WithServerHeartbeatTimer(sharedTimer),
-    // )
-    
-    server.OnTextMessage(func(ctx context.Context, conn *blazewave.Conn, payload []byte) error {
-        log.Printf("Received: %s", string(payload))
-        return conn.Write(ctx, blazewave.MessageText, payload)
-    })
-    
-    http.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
-        conn, err := server.Accept(w, r)
-        if err != nil {
-            log.Printf("Accept failed: %v", err)
-            return
-        }
-        defer conn.Close(blazewave.StatusNormalClosure, "")
-    })
-    
-    log.Fatal(http.ListenAndServe(":8080", nil))
-}
-```
-
-#### Client
+### Server
 
 ```go
-package main
+server := blazewave.NewServer()
 
-import (
-    "context"
-    "log"
-    "time"
-    "github.com/heyehang/blazewave"
-    // "github.com/heyehang/blazewave/core/pool"  // Required for zero-copy read/write & zero-GC mode
-    // "github.com/heyehang/blazewave/core/timer"  // Required for shared timer pool
-)
+server.OnTextMessage(func(ctx context.Context, conn *blazewave.Conn, payload []byte) error {
+	// payload is reused by the next message; copy it if you keep it.
+	return conn.Write(ctx, blazewave.MessageText, payload)
+})
 
-func main() {
-    ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-    defer cancel()
-    
-    // Standard mode: use default configuration
-    client := blazewave.NewClient()
-    
-    // Zero-copy read/write & zero-GC mode: use custom buffer pools and shared timer pool
-    // rPool := pool.NewPool(64, 4*1024)
-    // wPool := pool.NewPool(64, 4*1024)
-    // sharedTimer := timer.NewTimer(100)  // Shared timer pool with capacity 100
-    // client := blazewave.NewClient(
-    //     blazewave.WithClientReaderPool(rPool),
-    //     blazewave.WithClientWriterPool(wPool),
-    //     blazewave.WithClientHeartbeatTimer(sharedTimer),
-    // )
-    
-    // Register event handlers
-    client.OnConnect(func(ctx context.Context, conn *blazewave.Conn) error {
-        log.Println("Connected to server!")
-        return nil
-    })
-    
-    client.OnTextMessage(func(ctx context.Context, conn *blazewave.Conn, payload []byte) error {
-        log.Printf("Received message: %s", string(payload))
-        return nil
-    })
-    
-    client.OnDisconnect(func(ctx context.Context, conn *blazewave.Conn) error {
-        log.Println("Disconnected from server")
-        return nil
-    })
-    
-    // Connect to server
-    conn, _, err := client.Dial(ctx, "ws://localhost:8080/ws", nil)
-    if err != nil {
-        log.Fatal("Dial failed:", err)
-    }
-    defer conn.Close(blazewave.StatusNormalClosure, "")
-    
-    // Send message
-    err = conn.Write(ctx, blazewave.MessageText, []byte("Hello, BlazeWave!"))
-    if err != nil {
-        log.Fatal("Write failed:", err)
-    }
-    
-    // Keep connection alive for a while
-    time.Sleep(5 * time.Second)
+http.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
+	// Accept returns immediately. The read loop owns the connection,
+	// so do not Close it when the handler returns.
+	if _, err := server.Accept(w, r); err != nil {
+		log.Printf("accept: %v", err)
+	}
+})
+log.Fatal(http.ListenAndServe(":8080", nil))
+```
+
+### Client
+
+```go
+ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+defer cancel()
+
+conn, _, err := blazewave.NewClient().Dial(ctx, "ws://localhost:8080/ws")
+if err != nil {
+	// ...
 }
+defer conn.CloseNow()
+
+err = conn.Write(ctx, blazewave.MessageText, []byte("hello"))
+if err != nil {
+	// ...
+}
+
+_, payload, err := conn.Read(ctx)
+if err != nil {
+	// ...
+}
+log.Printf("got %s", payload)
+
+conn.Close(blazewave.StatusNormalClosure, "")
 ```
 
+The full walkthrough is in the [quick start](docs/start/quickstart.md).
 
+## Comparison
 
-## 🏗️ Architecture
+### coder/websocket
 
-**🏗️ BlazeWave Architecture Design**
+BlazeWave started from [nhooyr/websocket](https://github.com/nhooyr/websocket), now maintained as [coder/websocket](https://github.com/coder/websocket). Framing, masking, handshake checks, permessage-deflate and the Wasm client are largely inherited.
 
-### Core Components
+Advantages of coder/websocket:
 
-```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                            BlazeWave Core Architecture                      │
-├─────────────────────────────────────────────────────────────────────────────┤
-│                                                                             │
-│  ┌─────────────────┐    ┌─────────────────┐    ┌──────────────────┐         │
-│  │  Application    │    │   Connection    │    │   Processing     │         │
-│  │ • Event System  │◄──►│ • Zero-Copy I/O │◄──►│ • Frame Parsing  │         │
-│  │ • Middleware    │    │ • Buffer Pool   │    │ • Mask Processing│         │
-│  │ • Heartbeat     │    │ • Compression   │    │ • Validation     │         │
-│  └─────────────────┘    └─────────────────┘    └──────────────────┘         │
-│           │                       │                       │                 │
-│           ▼                       ▼                       ▼                 │
-│  ┌─────────────────┐    ┌─────────────────┐    ┌──────────────────┐         │
-│  │ Infrastructure  │    │ Optimization    │    │ Network Layer    │         │
-│  │ • Buffer Pool   │    │ • Zero-Copy     │    │ • TCP/WebSocket  │         │
-│  │ • Memory Reuse  │    │ • Zero-GC       │    │ • TLS Support    │         │
-│  │ • GC Optimized  │    │ • Event-Driven  │    │ • Hijacking      │         │
-│  └─────────────────┘    └─────────────────┘    └──────────────────┘         │
-│                                                                             │
-└─────────────────────────────────────────────────────────────────────────────┘
-```
+- Mature, widely used and maintained by Coder
+- Minimal API: you call `Read` in your own goroutine
+- Public [wsjson](https://pkg.go.dev/github.com/coder/websocket/wsjson) helpers (BlazeWave keeps its copy internal)
 
-**Performance Optimization Notes**:
-- **Buffer Pool Reuse**: Shared buffers across connections, reducing high-frequency memory allocations and GC pressure
-- **Timer Pool Reuse**: Use `WithServerHeartbeatTimer()` and `WithClientHeartbeatTimer()` to share timer pools
-- **Zero-Copy Read/Write & Zero-GC Optimization**: Use optimized buffer pools and shared timer pools
+Advantages of BlazeWave:
 
-## 🎯 Best Practices & Reference Projects
+- Event-driven server with handlers and middleware
+- Buffer pools and a shared heartbeat timer to cut per-connection memory and goroutines
+- Pre-encoded frames and a one-syscall server write path for broadcasting the same message
+- Masking in assembly
 
-### Core Philosophy: Event-Driven Real-Time Applications
+See [design decisions](docs/understanding/design-decisions.md) for what changed and why.
 
-BlazeWave is designed around the core philosophy of **event-driven real-time applications**. For the best implementation examples and production-ready patterns, check out our reference project:
+### gobwas/ws and lesismal/nbio
 
-#### **[BlazeWave Pulse](https://github.com/heyehang/blazewave-pulse)** ⚡
+[gobwas/ws](https://github.com/gobwas/ws) and [lesismal/nbio](https://github.com/lesismal/nbio) target very high connection counts with lower-level or epoll-based APIs. BlazeWave still runs one read goroutine per connection on top of `net/http`, and it has not been benchmarked side by side with them.
 
-> **The definitive reference implementation showcasing BlazeWave's core concepts**
+## Performance
 
-- **Real-time Collaboration**: Multi-user interactive applications
-- **Event-Driven Architecture**: Complete event system implementation
-- **Production Patterns**: Scalable, maintainable code structure
-- **Performance Optimization**: High-performance, buffer pooling
+BlazeWave has no standalone capacity numbers yet. As the transport under Pulse, the server-side knee is about 400k–610k deliveries/s on 4 cores, and 200k connections cost about 15 KiB of Go heap plus stack each (Apple M1 Max, Unix socket). See [performance](docs/understanding/performance.md) and [benchmarks](bench/README.md).
 
-This project demonstrates the best practices for building high-performance, real-time applications with BlazeWave.
+## Documentation
 
-## 📚 Available Demos
+| | |
+| --- | --- |
+| [Quick start](docs/start/quickstart.md) | Server and client |
+| [How-to guides](docs/README.md) | Buffer pools and shared timers, heartbeat, pre-encoded frames, load tests |
+| [Reference](docs/reference/options.md) | Options, connection and events, errors |
+| [Understanding](docs/understanding/architecture.md) | Architecture and sequences, data structures, performance, design decisions |
+| [Changes](CHANGES.md) | Changes, fixes, known issues |
 
-Check out our interactive examples:
+## License
 
-- **[Chat Demo](./examples/chat/)**: Real-time chat application with user management
-- ![Chat Demo](/examples/chat/static/chat_example.gif)
-- **[Shared Mascot](./examples/shared-mascot/)**: Collaborative mascot movement demo
-- ![Mascot Demo Animation](/examples/shared-mascot/static/mascot.gif)
-- **[More Examples](./examples/README.md)**: Complete list of available demos
-
-## 🙏 Acknowledgments
-
-- Inspired by and improved from [nhooyr/websocket](https://github.com/nhooyr/websocket)
-- Built with Go's excellent standard library
-
-## ⭐ Star History
-
-[![Star History Chart](https://api.star-history.com/svg?repos=heyehang/blazewave&type=Date)](https://star-history.com/#heyehang/blazewave&Date)
-
----
-
-<div align="center">
-
-**BlazeWave** - Where Fire Meets Wave ⚡
-
-[![GitHub stars](https://img.shields.io/github/stars/heyehang/blazewave?style=social)](https://github.com/heyehang/blazewave)
-[![GitHub forks](https://img.shields.io/github/forks/heyehang/blazewave?style=social)](https://github.com/heyehang/blazewave)
-
-</div>
+[Apache 2.0](LICENSE.txt). Upstream code is under the ISC license; see [NOTICE](NOTICE).

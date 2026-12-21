@@ -14,14 +14,16 @@ import (
 
 // Export private functions for testing
 var (
-	NewConn                       = newConn
-	ParseClosePayload             = parseClosePayload
-	ValidWireCloseCode            = validWireCloseCode
-	NewMsgReader                  = newMsgReader
-	NewMsgWriter                  = newMsgWriter
-	NewLimitReader                = newLimitReader
-	InitDialReaderWriter          = initDialReaderWriter
-	InitAcceptReaderWriter        = initAcceptReaderWriter
+	NewConn                = newConn
+	ParseClosePayload      = parseClosePayload
+	ValidWireCloseCode     = validWireCloseCode
+	NewMsgReader           = newMsgReader
+	NewMsgWriter           = newMsgWriter
+	NewLimitReader         = newLimitReader
+	InitDialReaderWriter   = initDialReaderWriter
+	InitAcceptReaderWriter = func(rw io.ReadWriter, opts *AcceptOptions) (*bufio.Reader, *bufio.Writer, *pool.Buffer, *pool.Buffer) {
+		return initAcceptReaderWriter(rw, rw, opts)
+	}
 	HandshakeRequest              = handshakeRequest
 	SecWebSocketKeyFunc           = secWebSocketKey
 	VerifySubprotocol             = verifySubprotocol

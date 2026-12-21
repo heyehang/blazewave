@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -547,14 +548,24 @@ func TestConn(t *testing.T) {
 			return nil
 		})
 
+		server.Event.OnTextMessage(func(ctx context.Context, conn *blazewave.Conn, payload []byte) error {
+			return conn.Write(ctx, blazewave.MessageText, payload)
+		})
+		server.Event.OnBinaryMessage(func(ctx context.Context, conn *blazewave.Conn, payload []byte) error {
+			return conn.Write(ctx, blazewave.MessageBinary, payload)
+		})
+
 		tt, c1, c2 := newConnTest(t, &blazewave.DialOptions{
 			Event: server.Event,
 		}, &blazewave.AcceptOptions{
 			Event: server.Event,
 		})
 
-		tt.goEchoLoop(c2)
-		err := wstest.Echo(tt.ctx, c1, 1024)
+		peer := c1
+		if c1.ReadOwnedByEventLoop() {
+			peer = c2
+		}
+		err := wstest.Echo(tt.ctx, peer, 1024)
 		if err != nil && !isClosedNetworkError(err) && !isProtocolError(err) && !isContextDeadlineError(err) {
 			t.Errorf("unexpected error: %v", err)
 		}
@@ -738,9 +749,9 @@ func TestConn(t *testing.T) {
 
 	t.Run("CloseWithBlazeWave", func(t *testing.T) {
 		server := blazewave.NewServer()
-		var disconnectReceived bool
+		var disconnectReceived atomic.Bool
 		server.Event.OnDisconnect(func(ctx context.Context, conn *blazewave.Conn) error {
-			disconnectReceived = true
+			disconnectReceived.Store(true)
 			return nil
 		})
 
@@ -756,7 +767,7 @@ func TestConn(t *testing.T) {
 		}
 
 		time.Sleep(time.Millisecond * 100)
-		assert.Equal(t, "disconnect should be received", true, disconnectReceived)
+		assert.Equal(t, "disconnect should be received", true, disconnectReceived.Load())
 
 		c2.CloseNow()
 	})
@@ -818,6 +829,12 @@ func TestConn(t *testing.T) {
 	t.Run("NewConnWithAllOptions", func(t *testing.T) {
 
 		server := blazewave.NewServer()
+		server.Event.OnTextMessage(func(ctx context.Context, conn *blazewave.Conn, payload []byte) error {
+			return conn.Write(ctx, blazewave.MessageText, payload)
+		})
+		server.Event.OnBinaryMessage(func(ctx context.Context, conn *blazewave.Conn, payload []byte) error {
+			return conn.Write(ctx, blazewave.MessageBinary, payload)
+		})
 		readerPool := pool.NewPool(4, 1024)
 		writerPool := pool.NewPool(4, 1024)
 
@@ -841,8 +858,11 @@ func TestConn(t *testing.T) {
 			Event: server.Event,
 		})
 
-		tt.goEchoLoop(c2)
-		err := wstest.Echo(tt.ctx, c1, 1024)
+		peer := c1
+		if c1.ReadOwnedByEventLoop() {
+			peer = c2
+		}
+		err := wstest.Echo(tt.ctx, peer, 1024)
 		if err != nil && !isClosedNetworkError(err) && !isProtocolError(err) && !isContextDeadlineError(err) {
 			t.Errorf("unexpected error: %v", err)
 		}

@@ -379,6 +379,13 @@ func (w *Writer) ResetBuffer(writer io.Writer, buf []byte) {
 	w.writer = writer
 }
 
+// SetBuffer swaps the backing buffer and keeps the destination writer. The
+// caller must only swap an empty buffer.
+func (w *Writer) SetBuffer(buf []byte) {
+	w.buffer = buf
+	w.bufferedLen = 0
+}
+
 // Flush writes any buffered data to the underlying io.Writer.
 func (w *Writer) Flush() error {
 	if w.err != nil {

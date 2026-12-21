@@ -2,6 +2,7 @@ package pool
 
 import (
 	"math/bits"
+	"sync"
 
 	"github.com/heyehang/blazewave/core/timer"
 )
@@ -24,12 +25,26 @@ type ringTimerPool struct {
 	capacity int
 }
 
+// lazyPool allocates its buffers on first use.
+type lazyPool struct {
+	once sync.Once
+	pool Pool
+}
+
+// lazyTimer starts its goroutine on first use.
+type lazyTimer struct {
+	once  sync.Once
+	timer timer.Timer
+}
+
 // RingPool ring pool.
+// Shards allocate on first use so a process with no connections does not
+// reserve every buffer up front.
 type RingPool struct {
 	opt     *option
-	readers []Pool
-	writers []Pool
-	timers  []timer.Timer
+	readers []lazyPool
+	writers []lazyPool
+	timers  []lazyTimer
 }
 
 // newDefaultRingPool new a default ring pool.
@@ -37,12 +52,12 @@ func newDefaultRingPool() *option {
 	return &option{
 		Reader: ringPool{
 			poolSize: 32,
-			bufNum:   1024,
+			bufNum:   32,
 			bufSize:  8192,
 		},
 		Writer: ringPool{
 			poolSize: 32,
-			bufNum:   1024,
+			bufNum:   32,
 			bufSize:  8192,
 		},
 		Timers: ringTimerPool{
@@ -62,6 +77,21 @@ func WithRingPool(reader, writer ringPool) Option {
 	}
 }
 
+// WithBufferSize sets the size of each reader and writer buffer in bytes.
+// A server connection holds one reader buffer for its whole life, so the
+// reader size is a per-connection memory cost. Sizes <= 0 keep the default
+// of 8192; frames larger than the buffer are still read in full.
+func WithBufferSize(reader, writer int) Option {
+	return func(opt *option) {
+		if reader > 0 {
+			opt.Reader.bufSize = reader
+		}
+		if writer > 0 {
+			opt.Writer.bufSize = writer
+		}
+	}
+}
+
 func WithTimerPool(timers ringTimerPool) Option {
 	return func(opt *option) {
 		opt.Timers = timers
@@ -70,8 +100,6 @@ func WithTimerPool(timers ringTimerPool) Option {
 
 // NewRingPool new a ring pool.
 func NewRingPool(options ...Option) (r *RingPool) {
-	var i int
-
 	opt := newDefaultRingPool()
 	for _, option := range options {
 		option(opt)
@@ -85,43 +113,54 @@ func NewRingPool(options ...Option) (r *RingPool) {
 	opt.Writer.poolSize = nextPowerOfTwo(opt.Writer.poolSize)
 	opt.Timers.poolSize = nextPowerOfTwo(opt.Timers.poolSize)
 
-	r.readers = make([]Pool, opt.Reader.poolSize)
-	for i = 0; i < opt.Reader.poolSize; i++ {
-		r.readers[i].Init(opt.Reader.bufNum, opt.Reader.bufSize)
-	}
-
-	r.writers = make([]Pool, opt.Writer.poolSize)
-	for i = 0; i < opt.Writer.poolSize; i++ {
-		r.writers[i].Init(opt.Writer.bufNum, opt.Writer.bufSize)
-	}
-
-	r.timers = make([]timer.Timer, opt.Timers.poolSize)
-	for i = 0; i < opt.Timers.poolSize; i++ {
-		r.timers[i].Init(opt.Timers.capacity)
-	}
+	r.readers = make([]lazyPool, opt.Reader.poolSize)
+	r.writers = make([]lazyPool, opt.Writer.poolSize)
+	r.timers = make([]lazyTimer, opt.Timers.poolSize)
 
 	return
 }
 
-// Reader get a reader memory buffer.
+// Reader returns the reader buffer pool for a shard, allocating it on first use.
 func (r *RingPool) Reader(rn int) *Pool {
-	return &(r.readers[rn&(r.opt.Reader.poolSize-1)])
+	s := &r.readers[rn&(r.opt.Reader.poolSize-1)]
+	s.once.Do(func() {
+		s.pool.Init(r.opt.Reader.bufNum, r.opt.Reader.bufSize)
+	})
+	return &s.pool
 }
 
-// Writer get a writer memory buffer pool.
+// Writer returns the writer buffer pool for a shard, allocating it on first use.
 func (r *RingPool) Writer(rn int) *Pool {
-	return &(r.writers[rn&(r.opt.Writer.poolSize-1)])
+	s := &r.writers[rn&(r.opt.Writer.poolSize-1)]
+	s.once.Do(func() {
+		s.pool.Init(r.opt.Writer.bufNum, r.opt.Writer.bufSize)
+	})
+	return &s.pool
 }
 
-// Timer get a timer.
+// Timer returns the timer for a shard, starting it on first use.
 func (r *RingPool) Timer(tn int) *timer.Timer {
-	return &(r.timers[tn&(r.opt.Timers.poolSize-1)])
+	s := &r.timers[tn&(r.opt.Timers.poolSize-1)]
+	s.once.Do(func() {
+		s.timer.Init(r.opt.Timers.capacity)
+	})
+	return &s.timer
 }
 
-// nextPowerOfTwo get the next power of two.
+// Close stops every timer shard. Shards that never started are marked stopped
+// so a later Timer call does not start a goroutine. Buffer pools stay usable.
+func (r *RingPool) Close() {
+	for i := range r.timers {
+		s := &r.timers[i]
+		s.once.Do(func() {})
+		s.timer.Stop()
+	}
+}
+
+// nextPowerOfTwo returns the smallest power of two that is >= n.
 func nextPowerOfTwo(n int) int {
-	if n <= 0 {
+	if n <= 1 {
 		return 1
 	}
-	return 1 << uint(bits.Len(uint(n)))
+	return 1 << uint(bits.Len(uint(n-1)))
 }

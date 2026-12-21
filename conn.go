@@ -59,10 +59,12 @@ type Conn struct {
 	bwPool pool.BufferPool
 	bw     *bufio.Writer
 	bwBuf  *pool.Buffer
-
-	readTimeout     chan context.Context
-	writeTimeout    chan context.Context
-	timeoutLoopDone chan struct{}
+	// bwMu guards bwBuf against close returning it to the pool mid-write.
+	// bwLazy server connections borrow bwBuf only for the duration of a
+	// buffered write; plain data frames bypass bw entirely.
+	bwMu   sync.Mutex
+	bwBusy bool
+	bwLazy bool
 
 	// Read state.
 	readMu         *mu
@@ -70,9 +72,20 @@ type Conn struct {
 	readControlBuf [maxControlPayload]byte
 	msgReader      *msgReader
 
+	// Read cancellation. The AfterFunc on readArmCtx stays registered across
+	// reads that reuse the same ctx; readActive gates whether it closes.
+	readArmMu   sync.Mutex
+	readArmCtx  context.Context
+	readArmStop func() bool
+	readActive  int
+
 	// Write state.
-	msgWriter      *msgWriter
-	writeFrameMu   *mu
+	msgWriter    *msgWriter
+	writeFrameMu *mu
+	// plainMu serializes every write. It is a channel lock so control frames
+	// and ctx-bound writes stop waiting when their ctx ends instead of
+	// queueing behind a write stuck on a slow peer.
+	plainMu        *mu
 	writeBuf       []byte
 	writeHeaderBuf [8]byte
 	writeHeader    header
@@ -97,12 +110,15 @@ type Conn struct {
 	activePings   map[string]chan<- struct{}
 
 	// Event-driven capabilities
-	event *Event
+	event          *Event
+	eventReadOwned atomic.Bool
+	eventReadBuf   []byte
 
 	localAddr  net.Addr
 	remoteAddr net.Addr
 
 	// Heartbeat detection
+	heartbeatMu        sync.Mutex
 	heartbeatTimer     timer.TimerPool
 	heartbeatTimerData *timer.TimerData
 	heartbeatConfig    struct {
@@ -112,6 +128,8 @@ type Conn struct {
 	lastPongTime        *atomic.Int64 // Unix timestamp of last pong received
 	heartbeatFailed     *atomic.Bool  // Whether heartbeat has failed
 	heartbeatTimerOwned bool          // Whether this connection owns the timer (created locally)
+	heartbeatPingAt     int64         // UnixNano of the last heartbeat ping, guarded by heartbeatMu
+	heartbeatPending    bool          // last heartbeat ping not yet answered, guarded by heartbeatMu
 
 	Metadata *Metadata
 }
@@ -140,6 +158,8 @@ type connConfig struct {
 	heartbeatInterval time.Duration
 	heartbeatTimeout  time.Duration
 	heartbeatTimer    timer.TimerPool
+
+	init func(*Conn)
 }
 
 type safeRWC struct {
@@ -174,6 +194,17 @@ func (s *safeRWC) Close() error {
 	return s.rwc.Close()
 }
 
+func (s *safeRWC) SetWriteDeadline(t time.Time) error {
+	if s.closed.Load() {
+		return ErrNetworkClosed
+	}
+	d, ok := s.rwc.(interface{ SetWriteDeadline(time.Time) error })
+	if !ok {
+		return nil
+	}
+	return d.SetWriteDeadline(t)
+}
+
 func newConn(cfg connConfig) *Conn {
 	var (
 		closedFlag      = &atomic.Bool{}
@@ -195,10 +226,6 @@ func newConn(cfg connConfig) *Conn {
 		bwPool: cfg.bwPool,
 		bw:     cfg.bw,
 		bwBuf:  cfg.bwBuf,
-
-		readTimeout:     make(chan context.Context),
-		writeTimeout:    make(chan context.Context),
-		timeoutLoopDone: make(chan struct{}),
 
 		closed:      make(chan struct{}),
 		activePings: make(map[string]chan<- struct{}),
@@ -226,6 +253,7 @@ func newConn(cfg connConfig) *Conn {
 
 	c.readMu = newMu(c)
 	c.writeFrameMu = newMu(c)
+	c.plainMu = newMu(c)
 
 	c.msgReader = newMsgReader(c)
 
@@ -233,6 +261,7 @@ func newConn(cfg connConfig) *Conn {
 	if c.client {
 		c.writeBuf = extractBufioWriterBuf(c.bw, c.rwc)
 	}
+	c.bwLazy = !c.client && c.bwPool != nil && c.bwBuf == nil
 
 	if c.flate() && c.flateThreshold == 0 {
 		c.flateThreshold = 128
@@ -245,7 +274,15 @@ func newConn(cfg connConfig) *Conn {
 		c.close()
 	})
 
-	go c.timeoutLoop()
+	// Server connections with an event dispatcher own the read side.
+	// Callers use handlers instead of Reader or Read.
+	if c.event != nil && !c.client {
+		c.eventReadOwned.Store(true)
+	}
+
+	if cfg.init != nil {
+		cfg.init(c)
+	}
 
 	go c.startReadLoop()
 
@@ -260,13 +297,51 @@ func newConn(cfg connConfig) *Conn {
 	return c
 }
 
+// ReadOwnedByEventLoop reports whether the server event loop is the only reader.
+func (c *Conn) ReadOwnedByEventLoop() bool {
+	return c.eventReadOwned.Load()
+}
+
 func (c *Conn) startReadLoop() {
-	if c.event != nil && !c.client {
-		for {
-			_, _, err := c.Reader(context.Background())
-			if err != nil {
-				return
-			}
+	if !c.eventReadOwned.Load() {
+		return
+	}
+	for {
+		typ, r, err := c.readOwned(context.Background(), true)
+		if err != nil {
+			c.close()
+			return
+		}
+		payload, err := c.consumeEventPayload(r)
+		if err != nil {
+			c.close()
+			return
+		}
+		if err := c.event.handleMessage(context.Background(), c, typ, payload); err != nil {
+			_ = c.event.handleError(context.Background(), c, err)
+			c.close()
+			return
+		}
+	}
+}
+
+// consumeEventPayload reads one message into a buffer reused by the next
+// message. The returned slice is valid only until handleMessage returns.
+func (c *Conn) consumeEventPayload(r io.Reader) ([]byte, error) {
+	buf := c.eventReadBuf[:0]
+	var tmp [4096]byte
+	for {
+		n, err := r.Read(tmp[:])
+		if n > 0 {
+			buf = append(buf, tmp[:n]...)
+		}
+		if err == io.EOF {
+			c.eventReadBuf = buf
+			return buf, nil
+		}
+		if err != nil {
+			c.eventReadBuf = buf
+			return nil, err
 		}
 	}
 }
@@ -275,6 +350,16 @@ func (c *Conn) startReadLoop() {
 // An empty string means the default protocol.
 func (c *Conn) Subprotocol() string {
 	return c.subprotocol
+}
+
+// SetWriteDeadline sets the write deadline on the underlying connection.
+// A zero time clears the deadline. Connections that do not support deadlines
+// ignore the call.
+func (c *Conn) SetWriteDeadline(t time.Time) error {
+	if d, ok := c.rwc.(interface{ SetWriteDeadline(time.Time) error }); ok {
+		return d.SetWriteDeadline(t)
+	}
+	return nil
 }
 
 // RemoteAddr returns the remote network address.
@@ -300,19 +385,9 @@ func (c *Conn) close() error {
 
 		runtime.SetFinalizer(c, nil)
 		close(c.closed)
+		c.releaseReadArm()
 
-		// Stop heartbeat if enabled
-		if c.heartbeatTimer != nil && c.heartbeatTimerData != nil {
-			c.heartbeatTimer.Del(c.heartbeatTimerData)
-			c.heartbeatTimerData = nil
-		}
-
-		// Stop locally owned timer
-		if c.heartbeatTimerOwned && c.heartbeatTimer != nil {
-			c.heartbeatTimer.Stop()
-			c.heartbeatTimer = nil
-			c.heartbeatTimerOwned = false
-		}
+		c.stopHeartbeat()
 
 		// If Event is set, trigger disconnect event
 		if c.event != nil {
@@ -326,11 +401,11 @@ func (c *Conn) close() error {
 			c.brBuf = nil
 		}
 
-		if c.bwPool != nil && c.bwBuf != nil {
-			c.bwPool.Put(c.bwBuf)
-			c.bwPool = nil
-			c.bwBuf = nil
+		c.bwMu.Lock()
+		if !c.bwBusy {
+			c.putWriteBufLocked()
 		}
+		c.bwMu.Unlock()
 
 		// With the close of rwc, these become safe to close.
 		err = c.rwc.Close()
@@ -340,27 +415,121 @@ func (c *Conn) close() error {
 	return err
 }
 
-func (c *Conn) timeoutLoop() {
-	defer close(c.timeoutLoopDone)
+// armTimeout closes the connection if ctx ends before the returned disarm
+// runs. context.AfterFunc keeps no goroutine parked per connection; a
+// context with no Done channel costs nothing.
+func (c *Conn) armTimeout(ctx context.Context) (func(), error) {
+	select {
+	case <-c.closed:
+		return nil, ErrNetworkClosed
+	default:
+	}
+	if ctx.Done() == nil {
+		return func() {}, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	stop := context.AfterFunc(ctx, func() { _ = c.close() })
+	return func() { stop() }, nil
+}
 
-	readCtx := context.Background()
-	writeCtx := context.Background()
+// beginWriteBuf marks bw in use for one writeFrame and borrows its buffer
+// on lazy connections. The caller holds plainMu.
+func (c *Conn) beginWriteBuf() error {
+	c.bwMu.Lock()
+	defer c.bwMu.Unlock()
+	if c.closedFlag.Load() {
+		return ErrNetworkClosed
+	}
+	c.bwBusy = true
+	if c.bwLazy && c.bwBuf == nil {
+		c.bwBuf = c.bwPool.Get()
+		c.bw.SetBuffer(c.bwBuf.Bytes())
+	}
+	return nil
+}
 
-	for {
-		select {
-		case <-c.closed:
-			return
+// endWriteBuf returns a lazy buffer once it is flushed, and any buffer whose
+// release close deferred while this write held it.
+func (c *Conn) endWriteBuf() {
+	c.bwMu.Lock()
+	defer c.bwMu.Unlock()
+	c.bwBusy = false
+	if c.closedFlag.Load() || (c.bwLazy && c.bw.Buffered() == 0) {
+		c.putWriteBufLocked()
+	}
+}
 
-		case writeCtx = <-c.writeTimeout:
-		case readCtx = <-c.readTimeout:
+func (c *Conn) putWriteBufLocked() {
+	if c.bwPool == nil || c.bwBuf == nil {
+		return
+	}
+	c.bw.SetBuffer(nil)
+	c.bwPool.Put(c.bwBuf)
+	c.bwBuf = nil
+}
 
-		case <-readCtx.Done():
-			c.close()
-			return
-		case <-writeCtx.Done():
-			c.close()
-			return
+// armRead is armTimeout for the serialized read path. Registering an
+// AfterFunc takes the parent context's lock, so many connections reading
+// with one shared ctx would contend on every frame. Instead the registration
+// is kept while reads reuse the same ctx, and the callback only closes the
+// connection when a read is in progress, so cancelling ctx after Read
+// returns still leaves the connection open.
+func (c *Conn) armRead(ctx context.Context) (func(), error) {
+	select {
+	case <-c.closed:
+		return nil, ErrNetworkClosed
+	default:
+	}
+	if ctx.Done() == nil {
+		return func() {}, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	// readActive and readArmCtx change together under readArmMu, so a stale
+	// ctx's callback, which runs asynchronously, either sees no active read
+	// or sees that the ctx has been replaced.
+	c.readArmMu.Lock()
+	c.readActive++
+	if c.readArmCtx != ctx {
+		if c.readArmStop != nil {
+			c.readArmStop()
 		}
+		c.readArmCtx = ctx
+		c.readArmStop = context.AfterFunc(ctx, func() { c.readCtxDone(ctx) })
+	}
+	c.readArmMu.Unlock()
+	return c.endRead, nil
+}
+
+func (c *Conn) endRead() {
+	c.readArmMu.Lock()
+	c.readActive--
+	c.readArmMu.Unlock()
+}
+
+func (c *Conn) readCtxDone(ctx context.Context) {
+	c.readArmMu.Lock()
+	current := c.readArmCtx == ctx
+	closeNow := current && c.readActive > 0
+	if current {
+		c.readArmCtx, c.readArmStop = nil, nil
+	}
+	c.readArmMu.Unlock()
+	if closeNow {
+		_ = c.close()
+	}
+}
+
+func (c *Conn) releaseReadArm() {
+	c.readArmMu.Lock()
+	stop := c.readArmStop
+	c.readArmCtx, c.readArmStop = nil, nil
+	c.readArmMu.Unlock()
+	if stop != nil {
+		stop()
 	}
 }
 

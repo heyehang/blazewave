@@ -33,8 +33,17 @@ import (
 // See https://github.com/nhooyr/websocket/issues/87#issue-451703332
 // Most users should not need this.
 func (c *Conn) Reader(ctx context.Context) (MessageType, io.Reader, error) {
+	return c.readOwned(ctx, false)
+}
+
+// readOwned reads the next data message. owner is true only for the server
+// event loop, which is the sole reader once eventReadOwned is set.
+func (c *Conn) readOwned(ctx context.Context, owner bool) (MessageType, io.Reader, error) {
 	if c.closedFlag.Load() {
 		return 0, nil, ErrNetworkClosed
+	}
+	if c.eventReadOwned.Load() && !owner {
+		return 0, nil, ErrEventLoopOwnsRead
 	}
 	mt, r, err := c.reader(ctx)
 	if IsNetworkClosed(err) {
@@ -85,6 +94,9 @@ func (c *Conn) Read(ctx context.Context) (MessageType, []byte, error) {
 //
 // This function is idempotent.
 func (c *Conn) CloseRead(ctx context.Context) context.Context {
+	if c.eventReadOwned.Load() {
+		return c.closeReadWhenEventLoopOwns(ctx)
+	}
 	c.closeReadMu.Lock()
 	ctx2 := c.closeReadCtx
 	if ctx2 != nil {
@@ -104,6 +116,25 @@ func (c *Conn) CloseRead(ctx context.Context) context.Context {
 		if err == nil {
 			c.Close(StatusPolicyViolation, "unexpected data message")
 		}
+	}()
+	return ctx
+}
+
+// closeReadWhenEventLoopOwns reports close without starting a second reader.
+// The event loop already handles ping, pong, and close frames.
+func (c *Conn) closeReadWhenEventLoopOwns(ctx context.Context) context.Context {
+	c.closeReadMu.Lock()
+	defer c.closeReadMu.Unlock()
+	if c.closeReadCtx != nil {
+		return c.closeReadCtx
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	c.closeReadCtx = ctx
+	c.closeReadDone = make(chan struct{})
+	go func() {
+		<-c.closed
+		cancel()
+		close(c.closeReadDone)
 	}()
 	return ctx
 }
@@ -239,19 +270,6 @@ func (c *Conn) readLoop(ctx context.Context) (header, error) {
 			}
 		case opText, opBinary:
 			c.updateLastPongTime()
-
-			if c.event != nil {
-				b, err := c.readMessagePayload(ctx, h)
-				if err != nil {
-					return header{}, err
-				}
-
-				if err := c.event.handleMessage(ctx, c, MessageType(h.opcode), b); err != nil {
-					return header{}, WrapConnectionError(err, fmt.Sprintf("handle message frame %v", h.opcode))
-				}
-				continue
-			}
-
 			return h, nil
 		case opContinuation:
 			return h, nil
@@ -270,19 +288,28 @@ func (c *Conn) readLoop(ctx context.Context) (header, error) {
 // out during use. Typically the referenced error is a named return
 // variable of the function calling this method.
 func (c *Conn) prepareRead(ctx context.Context, err *error) (func(), error) {
-	select {
-	case <-c.closed:
-		return nil, ErrNetworkClosed
-	case c.readTimeout <- ctx:
+	if ctx.Done() == nil {
+		select {
+		case <-c.closed:
+			return nil, ErrNetworkClosed
+		default:
+		}
+		return func() {}, nil
+	}
+
+	disarm, armErr := c.armRead(ctx)
+	if armErr != nil {
+		return nil, armErr
 	}
 
 	done := func() {
+		disarm()
 		select {
 		case <-c.closed:
 			if *err != nil {
 				*err = ErrNetworkClosed
 			}
-		case c.readTimeout <- context.Background():
+		default:
 		}
 		if *err != nil && ctx.Err() != nil {
 			*err = ctx.Err()
@@ -371,13 +398,15 @@ func (c *Conn) handleControl(ctx context.Context, h header) (err error) {
 
 	switch h.opcode {
 	case opPing:
+		// Copy out of readControlBuf before the handler returns. The next
+		// control frame reuses that array.
+		payload := append([]byte(nil), b...)
 		if c.event != nil {
-			if err := c.event.handlePing(ctx, c, b); err != nil {
+			if err := c.event.handlePing(ctx, c, payload); err != nil {
 				return err
 			}
-			return nil
 		}
-		return c.writeControl(ctx, opPong, b)
+		return c.writeControl(ctx, opPong, payload)
 
 	case opPong:
 		c.updateLastPongTime()

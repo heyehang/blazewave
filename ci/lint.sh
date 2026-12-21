@@ -2,8 +2,8 @@
 set -eu
 cd -- "$(dirname "$0")/.."
 
-STATICCHECK_VERSION=v0.6.1
-GOVULNCHECK_VERSION=v1.1.4
+STATICCHECK_VERSION=v0.8.2
+GOVULNCHECK_VERSION=v1.11.0
 
 go vet ./...
 GOOS=js GOARCH=wasm go vet ./...
@@ -19,7 +19,7 @@ govulncheck ./... || {
   echo "Warning: govulncheck found vulnerabilities. Checking if they are in standard library..."
   govulncheck ./... 2>&1 | grep -q "Standard library" && {
     echo "Note: Vulnerabilities are in Go standard library, not in project code."
-    echo "These should be resolved by using the Go version specified in go.mod (1.25.5+)"
+    echo "These should be resolved by using the Go version specified in go.mod."
     exit 0
   } || exit 1
 }
@@ -27,7 +27,7 @@ GOOS=js GOARCH=wasm govulncheck ./... || {
   echo "Warning: govulncheck found vulnerabilities for GOOS=js GOARCH=wasm. Checking if they are in standard library..."
   GOOS=js GOARCH=wasm govulncheck ./... 2>&1 | grep -q "Standard library" && {
     echo "Note: Vulnerabilities are in Go standard library, not in project code."
-    echo "These should be resolved by using the Go version specified in go.mod (1.25.5+)"
+    echo "These should be resolved by using the Go version specified in go.mod."
     exit 0
   } || exit 1
 }

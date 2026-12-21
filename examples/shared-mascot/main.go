@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/heyehang/blazewave"
@@ -195,12 +196,7 @@ func (sis *SharedImageServer) setupEventHandlers() {
 
 	// Handle errors
 	sis.blazeWaveServer.OnError(func(ctx context.Context, conn *blazewave.Conn, err error) error {
-		// Check if this is a connection close error
-		if errors.Is(err, blazewave.ErrConnectionClosed) ||
-			errors.Is(err, blazewave.ErrNetworkClosed) ||
-			errors.Is(err, blazewave.ErrBrokenPipe) ||
-			errors.Is(err, blazewave.ErrWriteBrokenPipe) {
-
+		if blazewave.IsNetworkClosed(err) || errors.Is(err, syscall.EPIPE) {
 			sis.handleDisconnection(conn, err.Error())
 			return nil
 		}

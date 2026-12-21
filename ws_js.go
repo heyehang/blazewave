@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall/js"
+	"time"
 
 	"github.com/heyehang/blazewave/core/pool"
 	"github.com/heyehang/blazewave/internal/wsjs"
@@ -227,6 +228,99 @@ func (c *Conn) WriteControl(ctx context.Context, opcode opcode, p []byte) error 
 
 // Write writes a message of the given type to the connection.
 // Always non blocking.
+// WriteParts writes one message whose payload is the concatenation of parts.
+func (c *Conn) WriteParts(ctx context.Context, typ MessageType, parts ...[]byte) error {
+	n := 0
+	for _, part := range parts {
+		n += len(part)
+	}
+	buf := make([]byte, 0, n)
+	for _, part := range parts {
+		buf = append(buf, part...)
+	}
+	return c.Write(ctx, typ, buf)
+}
+
+// WriteFrameBatch writes several messages in turn.
+func (c *Conn) WriteFrameBatch(ctx context.Context, typ MessageType, frames [][][]byte) error {
+	for _, parts := range frames {
+		if err := c.WriteParts(ctx, typ, parts...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// SetWriteDeadline is a no-op in the browser.
+func (c *Conn) SetWriteDeadline(t time.Time) error {
+	return nil
+}
+
+func serverFramePayload(frame []byte) (MessageType, []byte, error) {
+	if len(frame) < 2 {
+		return 0, nil, errors.New("blazewave: short frame")
+	}
+	hdrLen := 2
+	switch frame[1] & 0x7F {
+	case 126:
+		hdrLen = 4
+	case 127:
+		hdrLen = 10
+	}
+	if len(frame) < hdrLen {
+		return 0, nil, errors.New("blazewave: short frame")
+	}
+	return MessageType(frame[0] & 0x0F), frame[hdrLen:], nil
+}
+
+// WriteFrame writes one already encoded server frame.
+func (c *Conn) WriteFrame(ctx context.Context, frame []byte) error {
+	typ, payload, err := serverFramePayload(frame)
+	if err != nil {
+		return err
+	}
+	return c.Write(ctx, typ, payload)
+}
+
+// WriteFrames writes already encoded server frames in turn.
+func (c *Conn) WriteFrames(ctx context.Context, frames [][]byte) error {
+	for _, frame := range frames {
+		if err := c.WriteFrame(ctx, frame); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// AppendServerFrame appends one unmasked server frame for payload to dst.
+func AppendServerFrame(dst []byte, typ MessageType, payload []byte) []byte {
+	n := len(payload)
+	hdrLen := 2
+	if n >= 126 && n <= 0xFFFF {
+		hdrLen = 4
+	} else if n > 0xFFFF {
+		hdrLen = 10
+	}
+	start := len(dst)
+	dst = append(dst, make([]byte, hdrLen+n)...)
+	dst[start] = 0x80 | byte(typ)
+	switch hdrLen {
+	case 2:
+		dst[start+1] = byte(n)
+	case 4:
+		dst[start+1] = 126
+		dst[start+2] = byte(n >> 8)
+		dst[start+3] = byte(n)
+	default:
+		dst[start+1] = 127
+		for i := 0; i < 8; i++ {
+			dst[start+2+i] = byte(n >> (56 - 8*i))
+		}
+	}
+	copy(dst[start+hdrLen:], payload)
+	return dst
+}
+
 func (c *Conn) Write(ctx context.Context, typ MessageType, p []byte) error {
 	err := c.write(typ, p)
 	if err != nil {

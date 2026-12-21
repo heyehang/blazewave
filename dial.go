@@ -312,7 +312,7 @@ func initDialReaderWriter(netConn io.ReadWriter, opts *DialOptions) (*bufio.Read
 
 	if opts.ReaderPool != nil {
 		brBuf = opts.ReaderPool.Get()
-		br = bufio.NewReaderSize(netConn, len(brBuf.Bytes()))
+		br = new(bufio.Reader)
 		br.ResetBuffer(netConn, brBuf.Bytes())
 	} else {
 		br = bufio.NewReader(netConn)
@@ -320,7 +320,7 @@ func initDialReaderWriter(netConn io.ReadWriter, opts *DialOptions) (*bufio.Read
 
 	if opts.WriterPool != nil {
 		bwBuf = opts.WriterPool.Get()
-		bw = bufio.NewWriterSize(netConn, len(bwBuf.Bytes()))
+		bw = new(bufio.Writer)
 		bw.ResetBuffer(netConn, bwBuf.Bytes())
 	} else {
 		bw = bufio.NewWriter(netConn)

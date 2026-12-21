@@ -47,6 +47,8 @@ type Timer struct {
 	timers   []*TimerData // min-heap of active timers
 	signal   *itime.Timer // system timer for next expiration
 	capacity int          // initial capacity for timer pool
+	done     chan struct{}
+	stopped  bool
 }
 
 // NewTimer creates a new timer with the specified initial capacity.
@@ -72,8 +74,9 @@ func (t *Timer) init(capacity int) {
 	t.signal = itime.NewTimer(infiniteDuration)
 	t.timers = make([]*TimerData, 0, capacity)
 	t.capacity = capacity
+	t.done = make(chan struct{})
 	t.grow()
-	go t.start()
+	go t.start(t.signal.C, t.done)
 }
 
 // grow allocates a new batch of TimerData objects and adds them to the free list.
@@ -111,6 +114,7 @@ func (t *Timer) put(td *TimerData) {
 
 // Add creates a new timer that expires after the specified duration.
 // Returns a TimerData that can be used to modify or cancel the timer.
+// After Stop, or on a Timer that was never initialized, Add returns nil.
 func (t *Timer) Add(expire itime.Duration, fn func()) *TimerData {
 	if expire <= 0 {
 		return nil
@@ -118,6 +122,9 @@ func (t *Timer) Add(expire itime.Duration, fn func()) *TimerData {
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.stopped || t.signal == nil {
+		return nil
+	}
 
 	td := t.get()
 	td.expire = itime.Now().Add(expire)
@@ -186,17 +193,24 @@ func (t *Timer) Set(td *TimerData, expire itime.Duration) {
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.stopped || t.signal == nil {
+		return
+	}
 
 	t.del(td)
 	td.expire = itime.Now().Add(expire)
 	t.add(td)
 }
 
-// start runs the main timer loop in a separate goroutine.
-func (t *Timer) start() {
+// start runs the main timer loop in a separate goroutine until Stop.
+func (t *Timer) start(signal <-chan itime.Time, done <-chan struct{}) {
 	for {
 		t.expire()
-		<-t.signal.C
+		select {
+		case <-signal:
+		case <-done:
+			return
+		}
 	}
 }
 
@@ -288,17 +302,24 @@ func (t *Timer) Timers() []*TimerData {
 	return append([]*TimerData{}, t.timers...)
 }
 
-// Stop stops the timer and cleans up resources.
-// This should be called when the timer is no longer needed to prevent goroutine leaks.
+// Stop stops the timer, ends its goroutine, and drops pending entries.
+// It is safe to call more than once and on a Timer that was never initialized.
 func (t *Timer) Stop() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.stopped {
+		return
+	}
+	t.stopped = true
 
-	// Stop the signal timer
 	if t.signal != nil {
 		t.signal.Stop()
 	}
-
-	// Clear all timers
+	for _, td := range t.timers {
+		td.index = -1
+	}
 	t.timers = t.timers[:0]
+	if t.done != nil {
+		close(t.done)
+	}
 }

@@ -27,6 +27,9 @@ var (
 	ErrReadCancelled     = errors.New("read cancelled")
 	ErrReadLimitExceeded = errors.New("read limit exceeded")
 	ErrReadEOF           = errors.New("read EOF")
+	// ErrEventLoopOwnsRead is returned when the server event loop is already
+	// reading the connection. A second Reader, Read, or CloseRead must not run.
+	ErrEventLoopOwnsRead = errors.New("event loop owns connection read")
 
 	// Write related errors
 	ErrWriteTimeout       = errors.New("write timeout")

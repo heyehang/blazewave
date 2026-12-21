@@ -135,6 +135,8 @@ type DynamicPools struct {
 	ReaderPool     pool.BufferPool
 	WriterPool     pool.BufferPool
 	HeartbeatTimer timer.TimerPool
+	// Init overrides AcceptOptions.Init for this connection.
+	Init func(*Conn)
 }
 
 // AcceptWithPools accepts a WebSocket connection with dynamically specified pools
@@ -150,6 +152,9 @@ func (s *Server) AcceptWithPools(w http.ResponseWriter, r *http.Request, pools *
 		}
 		if pools.HeartbeatTimer != nil {
 			opts.HeartbeatTimer = pools.HeartbeatTimer
+		}
+		if pools.Init != nil {
+			opts.Init = pools.Init
 		}
 	}
 
