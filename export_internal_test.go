@@ -5,8 +5,8 @@ package blazewave
 import (
 	"io"
 
-	"github.com/heyehang/blazewave/core/pool"
-	"github.com/heyehang/blazewave/internal/bufio"
+	"github.com/heyehang/blazewave/v2/core/pool"
+	"github.com/heyehang/blazewave/v2/internal/bufio"
 )
 
 // This file exports private functions and types for testing purposes.

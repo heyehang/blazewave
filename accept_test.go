@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/heyehang/blazewave"
-	"github.com/heyehang/blazewave/core/pool"
-	"github.com/heyehang/blazewave/internal/test/assert"
-	"github.com/heyehang/blazewave/internal/test/xrand"
+	"github.com/heyehang/blazewave/v2"
+	"github.com/heyehang/blazewave/v2/core/pool"
+	"github.com/heyehang/blazewave/v2/internal/test/assert"
+	"github.com/heyehang/blazewave/v2/internal/test/xrand"
 )
 
 func TestAccept(t *testing.T) {

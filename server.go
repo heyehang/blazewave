@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/heyehang/blazewave/core/pool"
-	"github.com/heyehang/blazewave/core/timer"
+	"github.com/heyehang/blazewave/v2/core/pool"
+	"github.com/heyehang/blazewave/v2/core/timer"
 )
 
 // Server manages WebSocket event handlers

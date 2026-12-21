@@ -7,7 +7,7 @@
 ## 1. 安装
 
 ```sh
-go get github.com/heyehang/blazewave
+go get github.com/heyehang/blazewave/v2
 ```
 
 ## 2. 服务端
@@ -20,7 +20,7 @@ import (
 	"log"
 	"net/http"
 
-	"github.com/heyehang/blazewave"
+	"github.com/heyehang/blazewave/v2"
 )
 
 func main() {
@@ -55,7 +55,7 @@ import (
 	"log"
 	"time"
 
-	"github.com/heyehang/blazewave"
+	"github.com/heyehang/blazewave/v2"
 )
 
 func main() {

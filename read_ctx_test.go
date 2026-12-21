@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/heyehang/blazewave"
-	"github.com/heyehang/blazewave/internal/test/wstest"
+	"github.com/heyehang/blazewave/v2"
+	"github.com/heyehang/blazewave/v2/internal/test/wstest"
 )
 
 func writeAsync(t *testing.T, c *blazewave.Conn, msg string) <-chan error {

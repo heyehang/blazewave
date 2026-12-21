@@ -16,7 +16,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/heyehang/blazewave"
+	"github.com/heyehang/blazewave/v2"
 )
 
 func init() {

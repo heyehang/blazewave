@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/heyehang/blazewave"
-	"github.com/heyehang/blazewave/internal/test/assert"
-	"github.com/heyehang/blazewave/internal/test/wstest"
+	"github.com/heyehang/blazewave/v2"
+	"github.com/heyehang/blazewave/v2/internal/test/assert"
+	"github.com/heyehang/blazewave/v2/internal/test/wstest"
 )
 
 func TestWasmEcho(t *testing.T) {

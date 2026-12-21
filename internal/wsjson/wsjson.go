@@ -6,10 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/heyehang/blazewave"
-	"github.com/heyehang/blazewave/core/pool"
-	"github.com/heyehang/blazewave/internal/errd"
-	"github.com/heyehang/blazewave/internal/util"
+	"github.com/heyehang/blazewave/v2"
+	"github.com/heyehang/blazewave/v2/core/pool"
+	"github.com/heyehang/blazewave/v2/internal/errd"
+	"github.com/heyehang/blazewave/v2/internal/util"
 )
 
 // Read reads a JSON message from c into v.

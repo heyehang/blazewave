@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 
-	"github.com/heyehang/blazewave"
+	"github.com/heyehang/blazewave/v2"
 )
 
 // Pipe is used to create an in memory connection

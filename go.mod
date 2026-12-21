@@ -1,4 +1,4 @@
-module github.com/heyehang/blazewave
+module github.com/heyehang/blazewave/v2
 
 go 1.27.4
 

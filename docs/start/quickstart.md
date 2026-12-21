@@ -7,7 +7,7 @@ This page walks you through writing an echo server and a client, about 20 lines 
 ## 1. Install
 
 ```sh
-go get github.com/heyehang/blazewave
+go get github.com/heyehang/blazewave/v2
 ```
 
 ## 2. Server
@@ -20,7 +20,7 @@ import (
 	"log"
 	"net/http"
 
-	"github.com/heyehang/blazewave"
+	"github.com/heyehang/blazewave/v2"
 )
 
 func main() {
@@ -55,7 +55,7 @@ import (
 	"log"
 	"time"
 
-	"github.com/heyehang/blazewave"
+	"github.com/heyehang/blazewave/v2"
 )
 
 func main() {

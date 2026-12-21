@@ -20,6 +20,7 @@
 
 ### 变化
 
+- **模块路径改为 `github.com/heyehang/blazewave/v2`**：Go 要求 v2 及以上的模块路径带主版本号。import 改成 `github.com/heyehang/blazewave/v2`，包名仍是 `blazewave`。`v2.0.0` 这个 tag 发布时还是旧路径，无法使用，第一个可用版本是 `v2.0.1`。
 - **回调注册改为写时复制**：派发只原子读快照，无中间件时零分配（24.8 ns、1 次分配 → 4.4 ns、0 次）。`event.go` 两端共用，删除 `event_js.go`。
 - **去掉每连接的 `timeoutLoop` goroutine**：读写超时改用 `context.AfterFunc`，读侧对同一个 ctx 只登记一次。
 - **心跳改为状态机**：定时器回调只做判断，ping 在临时 goroutine 里写出；不再给每个连接增加常驻 goroutine。

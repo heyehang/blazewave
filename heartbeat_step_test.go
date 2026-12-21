@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	internalbufio "github.com/heyehang/blazewave/internal/bufio"
+	internalbufio "github.com/heyehang/blazewave/v2/internal/bufio"
 )
 
 func TestHeartbeatStep(t *testing.T) {

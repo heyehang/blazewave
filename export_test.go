@@ -3,7 +3,7 @@
 package blazewave
 
 import (
-	"github.com/heyehang/blazewave/internal/util"
+	"github.com/heyehang/blazewave/v2/internal/util"
 )
 
 func (c *Conn) RecordBytesWritten() *int {

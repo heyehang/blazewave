@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/heyehang/blazewave/internal/test/assert"
+	"github.com/heyehang/blazewave/v2/internal/test/assert"
 )
 
 func TestGoRecover(t *testing.T) {

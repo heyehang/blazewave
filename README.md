@@ -1,6 +1,6 @@
 # BlazeWave
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/heyehang/blazewave.svg)](https://pkg.go.dev/github.com/heyehang/blazewave)
+[![Go Reference](https://pkg.go.dev/badge/github.com/heyehang/blazewave/v2.svg)](https://pkg.go.dev/github.com/heyehang/blazewave/v2)
 [![Go Version](https://img.shields.io/badge/Go-1.27+-00ADD8?style=flat&logo=go&logoColor=white)](https://golang.org)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE.txt)
 
@@ -11,7 +11,7 @@ BlazeWave is an event-driven WebSocket library for Go, built for servers that ho
 ## Install
 
 ```sh
-go get github.com/heyehang/blazewave
+go get github.com/heyehang/blazewave/v2
 ```
 
 > [!NOTE]
@@ -29,7 +29,7 @@ go get github.com/heyehang/blazewave
 - [Heartbeat](docs/how-to/heartbeat.md) on a shared timer, with no goroutine per connection
 - First class [context.Context](https://blog.golang.org/context) support for reads and writes
 - Close handshake, `CloseNow` and a `CloseRead` helper for write-only connections
-- [net.Conn](https://pkg.go.dev/github.com/heyehang/blazewave#NetConn) wrapper and per-connection `Metadata`
+- [net.Conn](https://pkg.go.dev/github.com/heyehang/blazewave/v2#NetConn) wrapper and per-connection `Metadata`
 - [RFC 7692](https://tools.ietf.org/html/rfc7692) permessage-deflate compression
 - WebSocket masking in amd64 and arm64 assembly
 - No third-party runtime dependencies

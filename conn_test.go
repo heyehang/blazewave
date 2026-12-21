@@ -20,14 +20,14 @@ import (
 
 	"bufio"
 
-	"github.com/heyehang/blazewave"
-	"github.com/heyehang/blazewave/core/pool"
-	"github.com/heyehang/blazewave/internal/errd"
-	"github.com/heyehang/blazewave/internal/test/assert"
-	"github.com/heyehang/blazewave/internal/test/wstest"
-	"github.com/heyehang/blazewave/internal/test/xrand"
-	"github.com/heyehang/blazewave/internal/wsjson"
-	"github.com/heyehang/blazewave/internal/xsync"
+	"github.com/heyehang/blazewave/v2"
+	"github.com/heyehang/blazewave/v2/core/pool"
+	"github.com/heyehang/blazewave/v2/internal/errd"
+	"github.com/heyehang/blazewave/v2/internal/test/assert"
+	"github.com/heyehang/blazewave/v2/internal/test/wstest"
+	"github.com/heyehang/blazewave/v2/internal/test/xrand"
+	"github.com/heyehang/blazewave/v2/internal/wsjson"
+	"github.com/heyehang/blazewave/v2/internal/xsync"
 )
 
 func TestConn(t *testing.T) {

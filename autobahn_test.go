@@ -16,11 +16,11 @@ import (
 	"testing"
 	"time"
 
-	websocket "github.com/heyehang/blazewave"
-	"github.com/heyehang/blazewave/internal/errd"
-	"github.com/heyehang/blazewave/internal/test/assert"
-	"github.com/heyehang/blazewave/internal/test/wstest"
-	"github.com/heyehang/blazewave/internal/util"
+	websocket "github.com/heyehang/blazewave/v2"
+	"github.com/heyehang/blazewave/v2/internal/errd"
+	"github.com/heyehang/blazewave/v2/internal/test/assert"
+	"github.com/heyehang/blazewave/v2/internal/test/wstest"
+	"github.com/heyehang/blazewave/v2/internal/util"
 )
 
 var excludedAutobahnCases = []string{

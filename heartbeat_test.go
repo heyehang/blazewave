@@ -20,8 +20,8 @@ import (
 
 	"bytes"
 
-	"github.com/heyehang/blazewave/core/timer"
-	internalbufio "github.com/heyehang/blazewave/internal/bufio"
+	"github.com/heyehang/blazewave/v2/core/timer"
+	internalbufio "github.com/heyehang/blazewave/v2/internal/bufio"
 )
 
 // HeartbeatTestSuite provides a test suite for heartbeat functionality

@@ -7,8 +7,8 @@ import (
 	"io"
 	"math"
 
-	"github.com/heyehang/blazewave/internal/bufio"
-	"github.com/heyehang/blazewave/internal/errd"
+	"github.com/heyehang/blazewave/v2/internal/bufio"
+	"github.com/heyehang/blazewave/v2/internal/errd"
 )
 
 // opcode represents a WebSocket opcode.
