@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/heyehang/blazewave/internal/test/assert"
+	"github.com/heyehang/blazewave/v2/internal/test/assert"
 )
 
 func TestCloseError(t *testing.T) {

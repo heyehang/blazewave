@@ -10,8 +10,8 @@ import (
 	"math/bits"
 	"testing"
 
-	"github.com/heyehang/blazewave"
-	"github.com/heyehang/blazewave/internal/test/assert"
+	"github.com/heyehang/blazewave/v2"
+	"github.com/heyehang/blazewave/v2/internal/test/assert"
 )
 
 func basicMask(b []byte, key uint32) uint32 {

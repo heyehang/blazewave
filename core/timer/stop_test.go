@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/heyehang/blazewave/core/timer"
+	"github.com/heyehang/blazewave/v2/core/timer"
 )
 
 func TestTimerStopEndsGoroutine(t *testing.T) {

@@ -1,6 +1,6 @@
 # BlazeWave
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/heyehang/blazewave.svg)](https://pkg.go.dev/github.com/heyehang/blazewave)
+[![Go Reference](https://pkg.go.dev/badge/github.com/heyehang/blazewave/v2.svg)](https://pkg.go.dev/github.com/heyehang/blazewave/v2)
 [![Go Version](https://img.shields.io/badge/Go-1.27+-00ADD8?style=flat&logo=go&logoColor=white)](https://golang.org)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE.txt)
 
@@ -11,7 +11,7 @@ BlazeWave 是 Go 的事件驱动 WebSocket 库，面向要承载大量连接的�
 ## 安装
 
 ```sh
-go get github.com/heyehang/blazewave
+go get github.com/heyehang/blazewave/v2
 ```
 
 > [!NOTE]
@@ -29,7 +29,7 @@ go get github.com/heyehang/blazewave
 - [心跳](docs/zh/how-to/heartbeat.md)挂在共享定时器上，不给每条连接加 goroutine
 - 读写完整支持 [context.Context](https://blog.golang.org/context)
 - 关闭握手、`CloseNow`，以及给只写连接用的 `CloseRead`
-- [net.Conn](https://pkg.go.dev/github.com/heyehang/blazewave#NetConn) 包装和每连接的 `Metadata`
+- [net.Conn](https://pkg.go.dev/github.com/heyehang/blazewave/v2#NetConn) 包装和每连接的 `Metadata`
 - [RFC 7692](https://tools.ietf.org/html/rfc7692) permessage-deflate 压缩
 - 掩码有 amd64 和 arm64 汇编实现
 - 运行时没有第三方依赖

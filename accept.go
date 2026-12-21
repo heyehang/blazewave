@@ -15,10 +15,10 @@ import (
 	"path"
 	"strings"
 
-	"github.com/heyehang/blazewave/core/pool"
-	"github.com/heyehang/blazewave/internal/bufio"
+	"github.com/heyehang/blazewave/v2/core/pool"
+	"github.com/heyehang/blazewave/v2/internal/bufio"
 
-	"github.com/heyehang/blazewave/internal/errd"
+	"github.com/heyehang/blazewave/v2/internal/errd"
 )
 
 // AcceptOptions represents Accept's options.

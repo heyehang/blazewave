@@ -16,11 +16,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/heyehang/blazewave"
-	"github.com/heyehang/blazewave/core/pool"
-	"github.com/heyehang/blazewave/internal/test/assert"
-	"github.com/heyehang/blazewave/internal/util"
-	"github.com/heyehang/blazewave/internal/xsync"
+	"github.com/heyehang/blazewave/v2"
+	"github.com/heyehang/blazewave/v2/core/pool"
+	"github.com/heyehang/blazewave/v2/internal/test/assert"
+	"github.com/heyehang/blazewave/v2/internal/util"
+	"github.com/heyehang/blazewave/v2/internal/xsync"
 )
 
 func TestBadDials(t *testing.T) {

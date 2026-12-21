@@ -11,7 +11,7 @@ import (
 	"testing/iotest"
 	"time"
 
-	. "github.com/heyehang/blazewave/internal/bufio"
+	. "github.com/heyehang/blazewave/v2/internal/bufio"
 )
 
 type rot13Reader struct {

@@ -9,9 +9,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/heyehang/blazewave"
-	"github.com/heyehang/blazewave/core/pool"
-	"github.com/heyehang/blazewave/core/timer"
+	"github.com/heyehang/blazewave/v2"
+	"github.com/heyehang/blazewave/v2/core/pool"
+	"github.com/heyehang/blazewave/v2/core/timer"
 )
 
 type Message struct {

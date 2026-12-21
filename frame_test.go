@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/heyehang/blazewave/internal/bufio"
-	"github.com/heyehang/blazewave/internal/test/assert"
+	"github.com/heyehang/blazewave/v2/internal/bufio"
+	"github.com/heyehang/blazewave/v2/internal/test/assert"
 )
 
 func TestHeader(t *testing.T) {

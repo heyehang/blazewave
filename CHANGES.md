@@ -20,6 +20,7 @@ Based on `a4f480d`.
 
 ### Changed
 
+- **Module path is now `github.com/heyehang/blazewave/v2`**: Go requires the major version in the module path for v2 and later. Update imports to `github.com/heyehang/blazewave/v2`; the package name is still `blazewave`. The `v2.0.0` tag was published with the old path and cannot be used, so the first usable version is `v2.0.1`.
 - **Callback registration is now copy-on-write**: dispatch only atomically reads a snapshot, with zero allocations when there is no middleware (24.8 ns, 1 allocation → 4.4 ns, 0). `event.go` is shared by both sides, and `event_js.go` is removed.
 - **Removed the per-connection `timeoutLoop` goroutine**: read and write timeouts now use `context.AfterFunc`, and the read side registers a given ctx only once.
 - **Heartbeat is now a state machine**: the timer callback only makes decisions, and the ping is written in a temporary goroutine. Connections no longer get an extra long-lived goroutine.

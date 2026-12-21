@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/heyehang/blazewave/internal/test/assert"
-	"github.com/heyehang/blazewave/internal/test/xrand"
+	"github.com/heyehang/blazewave/v2/internal/test/assert"
+	"github.com/heyehang/blazewave/v2/internal/test/xrand"
 )
 
 func Test_slidingWindow(t *testing.T) {

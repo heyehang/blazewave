@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/heyehang/blazewave/internal/errd"
+	"github.com/heyehang/blazewave/v2/internal/errd"
 )
 
 // StatusCode represents a WebSocket status code.

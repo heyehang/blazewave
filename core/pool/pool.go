@@ -4,7 +4,7 @@ import (
 	"math/bits"
 	"sync"
 
-	"github.com/heyehang/blazewave/core/timer"
+	"github.com/heyehang/blazewave/v2/core/timer"
 )
 
 // Option ring pool options.

@@ -10,8 +10,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/heyehang/blazewave"
-	"github.com/heyehang/blazewave/internal/test/assert"
+	"github.com/heyehang/blazewave/v2"
+	"github.com/heyehang/blazewave/v2/internal/test/assert"
 )
 
 func Test_hijackerHTTPResponseControllerCompatibility(t *testing.T) {

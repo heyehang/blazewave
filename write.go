@@ -12,9 +12,9 @@ import (
 	"io"
 	"time"
 
-	"github.com/heyehang/blazewave/internal/bufio"
-	"github.com/heyehang/blazewave/internal/errd"
-	"github.com/heyehang/blazewave/internal/util"
+	"github.com/heyehang/blazewave/v2/internal/bufio"
+	"github.com/heyehang/blazewave/v2/internal/errd"
+	"github.com/heyehang/blazewave/v2/internal/util"
 )
 
 // Writer returns a writer bounded by the context that will write

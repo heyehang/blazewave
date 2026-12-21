@@ -7,9 +7,9 @@ import (
 	"io"
 	"time"
 
-	"github.com/heyehang/blazewave"
-	"github.com/heyehang/blazewave/internal/test/xrand"
-	"github.com/heyehang/blazewave/internal/xsync"
+	"github.com/heyehang/blazewave/v2"
+	"github.com/heyehang/blazewave/v2/internal/test/xrand"
+	"github.com/heyehang/blazewave/v2/internal/xsync"
 )
 
 // EchoLoop echos every msg received from c until an error

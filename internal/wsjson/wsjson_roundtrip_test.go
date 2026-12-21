@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/heyehang/blazewave"
-	"github.com/heyehang/blazewave/internal/wsjson"
+	"github.com/heyehang/blazewave/v2"
+	"github.com/heyehang/blazewave/v2/internal/wsjson"
 )
 
 func TestJSONRoundTrip(t *testing.T) {

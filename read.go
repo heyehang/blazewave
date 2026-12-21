@@ -11,10 +11,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/heyehang/blazewave/core/pool"
-	"github.com/heyehang/blazewave/internal/bufio"
-	"github.com/heyehang/blazewave/internal/errd"
-	"github.com/heyehang/blazewave/internal/util"
+	"github.com/heyehang/blazewave/v2/core/pool"
+	"github.com/heyehang/blazewave/v2/internal/bufio"
+	"github.com/heyehang/blazewave/v2/internal/errd"
+	"github.com/heyehang/blazewave/v2/internal/util"
 )
 
 // Reader reads from the connection until there is a WebSocket

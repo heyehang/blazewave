@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/heyehang/blazewave/internal/test/xrand"
+	"github.com/heyehang/blazewave/v2/internal/test/xrand"
 )
 
 func BenchmarkJSON(b *testing.B) {

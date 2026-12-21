@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/heyehang/blazewave"
-	"github.com/heyehang/blazewave/internal/test/wstest"
+	"github.com/heyehang/blazewave/v2"
+	"github.com/heyehang/blazewave/v2/internal/test/wstest"
 )
 
 // The pipe is synchronous, so a write blocks until the peer reads; the client
